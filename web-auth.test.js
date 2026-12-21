@@ -15,13 +15,13 @@ const get = (base, path, cookie) =>
     headers: cookie ? { cookie } : {},
   });
 const cookie = (r) => r.headers.get("set-cookie").split(";")[0];
-test("Twiggy opens on login, browser session survives reload, logout revokes it", async (t) => {
+test("First sign-in asks for preferences; returning users skip setup; logout revokes the session", async (t) => {
   const h = await harness(3154, {
     GOOGLE_CLIENT_ID: "",
     GOOGLE_CLIENT_SECRET: "",
   });
   t.after(h.stop);
-  for (const path of ["/", "/app", "/index.html"]) {
+  for (const path of ["/", "/app", "/index.html", "/preferences"]) {
     const r = await get(h.base, path);
     assert.equal(r.headers.get("location"), "/login");
   }
@@ -37,9 +37,34 @@ test("Twiggy opens on login, browser session survives reload, logout revokes it"
   assert.match(signup.headers.get("set-cookie"), /HttpOnly/i);
   assert.match(signup.headers.get("set-cookie"), /SameSite=Lax/i);
   const original = cookie(signup);
-  assert.equal((await get(h.base, "/app", original)).status, 200);
+  assert.equal(
+    (await get(h.base, "/app", original)).headers.get("location"),
+    "/preferences",
+  );
   assert.equal(
     (await get(h.base, "/login", original)).headers.get("location"),
+    "/preferences",
+  );
+  assert.match(
+    await (await get(h.base, "/preferences", original)).text(),
+    /preferences-form/,
+  );
+  const chosen = {
+    city: "Pune",
+    diet: "jain",
+    budget: 700,
+    address: "Demo area",
+    allergens: ["peanuts", "sesame"],
+  };
+  const saved = await fetch(h.base + "/api/profile", {
+    method: "PUT",
+    headers: { cookie: original, "content-type": "application/json" },
+    body: JSON.stringify(chosen),
+  });
+  assert.equal(saved.status, 200);
+  assert.equal((await get(h.base, "/app", original)).status, 200);
+  assert.equal(
+    (await get(h.base, "/preferences", original)).headers.get("location"),
     "/app",
   );
   assert.equal(
@@ -61,6 +86,9 @@ test("Twiggy opens on login, browser session survives reload, logout revokes it"
   assert.equal(login.status, 200);
   const fresh = cookie(login);
   assert.notEqual(fresh, original);
+  assert.equal((await get(h.base, "/app", fresh)).status, 200);
+  const persisted = await (await get(h.base, "/api/profile", fresh)).json();
+  assert.deepEqual(persisted, { ...chosen, email: creds.email });
   assert.equal((await get(h.base, "/api/profile", original)).status, 401);
   assert.equal(
     (await post(h.base, "/api/logout", {}, { cookie: fresh })).status,
@@ -77,6 +105,11 @@ test("explicit browser guest and existing MCP evaluator stay independent", async
   t.after(h.stop);
   const guest = await post(h.base, "/api/web/guest");
   assert.equal(guest.status, 200);
+  assert.equal((await get(h.base, "/app", cookie(guest))).status, 200);
+  assert.equal(
+    (await get(h.base, "/preferences", cookie(guest))).headers.get("location"),
+    "/app",
+  );
   assert.equal(
     (await (await get(h.base, "/api/profile", cookie(guest))).json()).email,
     null,

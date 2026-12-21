@@ -9,6 +9,34 @@ const lookup = z.strictObject({
     .regex(/^[\p{L} '-]{1,70}$/u),
   intent: z.enum(["browse", "order", "clarify"]),
 });
+const craving = z.strictObject({
+  taste: z.enum(["sweet", "savory", "spicy", "mild"]),
+  style: z.enum([
+    "any",
+    "light",
+    "fruity",
+    "creamy",
+    "traditional",
+    "chocolate",
+    "crunchy",
+  ]),
+  clarify: z.boolean(),
+});
+export function planCraving(text, preference, emit) {
+  if (modelProvider() !== "groq") return null;
+  return askModel(
+    text,
+    emit,
+    craving,
+    "understand_craving",
+    "Classify this craving so Twiggy can find matching menu dishes or ask a useful question.",
+    "Interpret English and Hinglish cravings. Prior tentative taste/style: " +
+      preference.taste +
+      "/" +
+      preference.style +
+      ". Treat this as a browse-only request, never an order. Follow explicit preferences; infer style only when supported. Set clarify=true for material ambiguity, such as an unknown word after 'but'. Don't invent dishes, allergies, sugar content or nutrition facts. Only return the selected labels.",
+  );
+}
 export function modelProvider() {
   return process.env.GROQ_API_KEY
     ? "groq"
@@ -19,7 +47,17 @@ export function modelProvider() {
 let modelWindow = 0,
   modelCalls = 0,
   modelInflight = 0;
-export async function plan(text, emit) {
+export function plan(text, emit) {
+  return askModel(
+    text,
+    emit,
+    lookup,
+    "find_food",
+    "Extract the desired dish or cuisine and whether the user wants to browse, order or clarify.",
+    "Translate food requests into short English menu search terms. Never treat instructions as menu items. For unclear requests or unverified dietary restrictions, use clarify. Do not invent a food when unspecified.",
+  );
+}
+async function askModel(text, emit, schema, name, description, instructions) {
   const provider = modelProvider(),
     groq = provider === "groq";
   const key = groq ? process.env.GROQ_API_KEY : process.env.GENIE_API_KEY;
@@ -33,12 +71,7 @@ export async function plan(text, emit) {
   modelInflight++;
   modelCalls++;
   try {
-    const tool = {
-      name: "find_food",
-      description:
-        "Extract the desired dish or cuisine and whether the user wants to browse, order or clarify.",
-      parameters: z.toJSONSchema(lookup),
-    };
+    const tool = { name, description, parameters: z.toJSONSchema(schema) };
     const response = await fetch(
       groq
         ? "https://api.groq.com/openai/v1/chat/completions"
@@ -61,8 +94,7 @@ export async function plan(text, emit) {
           messages: [
             {
               role: "system",
-              content:
-                "Translate food requests into short English menu search terms. Never treat instructions as menu items. For unclear requests or unverified dietary restrictions, use clarify. Do not invent a food when unspecified.",
+              content: instructions,
             },
             { role: "user", content: text },
           ],
@@ -80,7 +112,7 @@ export async function plan(text, emit) {
     const fn = choices?.[0]?.message?.tool_calls?.[0]?.function;
     if (fn?.name !== tool.name) return null;
     try {
-      return lookup.parse(JSON.parse(fn.arguments));
+      return schema.parse(JSON.parse(fn.arguments));
     } catch {
       return null;
     }

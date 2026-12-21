@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS twiggy_private.users (
   id TEXT PRIMARY KEY, email TEXT UNIQUE, password TEXT, profile TEXT NOT NULL,
   cart TEXT NOT NULL DEFAULT '{}', preview TEXT
 );
+ALTER TABLE twiggy_private.users ADD COLUMN IF NOT EXISTS preferences_set BOOLEAN NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS twiggy_private.sessions (
   token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES twiggy_private.users(id) ON DELETE CASCADE, expires BIGINT NOT NULL
 );

@@ -1,0 +1,38 @@
+.preferences-box {
+  width: min(900px, 100%);
+}
+.preferences-box h2 {
+  margin-top: 0;
+}
+.preferences-box select {
+  width: 100%;
+  font: inherit;
+  padding: 11px;
+  border: 1px solid #bacbc0;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+}
+.preferences-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.optional {
+  font-size: 12px;
+  font-weight: 400;
+  color: #465e52;
+}
+#preferences-error {
+  font-size: 13px;
+  color: #9b2319;
+}
+#preferences-error:empty {
+  display: none;
+}
+@media (max-width: 390px) {
+  .preferences-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}

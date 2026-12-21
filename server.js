@@ -60,10 +60,15 @@ const webDefaults = {
 };
 installWebAuth(app, {
   defaults: webDefaults,
-  page: (name) =>
-    name === "index.html"
-      ? fileURLToPath(new URL("./views/index.html", import.meta.url))
-      : fileURLToPath(new URL("./views/auth.html", import.meta.url)),
+  page: (name) => {
+    if (name === "preferences.html")
+      return fileURLToPath(
+        new URL("./views/preferences.html", import.meta.url),
+      );
+    if (name === "index.html")
+      return fileURLToPath(new URL("./views/index.html", import.meta.url));
+    return fileURLToPath(new URL("./views/auth.html", import.meta.url));
+  },
   getUser,
 });
 app.use(express.static("public", { index: false }));
@@ -311,7 +316,7 @@ app.put("/api/profile", async (req, res) => {
     );
     await db
       .prepare(
-        "UPDATE twiggy_private.users SET profile=?,preview=NULL,cart='{}' WHERE id=?",
+        "UPDATE twiggy_private.users SET profile=?,preferences_set=true,preview=NULL,cart='{}' WHERE id=?",
       )
       .run(JSON.stringify(p), req.user.id);
     await db

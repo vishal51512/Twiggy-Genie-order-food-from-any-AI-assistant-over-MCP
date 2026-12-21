@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadCatalogue } from "./catalogue.js";
-import { plan } from "./planner.js";
+import { plan, planCraving } from "./planner.js";
 test("mixed CSV and JSON imports validate dietary metadata and strip descriptions", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "twiggy-fixture-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -126,5 +126,54 @@ test("Groq planner uses the fixed Groq endpoint, bounded output and validated lo
   assert.equal(
     await plan("something light and crispy", (x) => events.push(x)),
     null,
+  );
+});
+
+test("Groq classifies cravings with labels, not a cart or checkout tool", async (t) => {
+  const previous = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = "mock";
+  t.after(() => {
+    if (previous == null) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = previous;
+  });
+  t.mock.method(globalThis, "fetch", async (url, req) => {
+    assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
+    const body = JSON.parse(req.body);
+    assert.deepEqual(
+      body.tools.map((t) => t.function.name),
+      ["understand_craving"],
+    );
+    assert.deepEqual(
+      body.messages.map((x) => x.role),
+      ["system", "user"],
+    );
+    return Response.json({
+      choices: [
+        {
+          message: {
+            tool_calls: [
+              {
+                function: {
+                  name: "understand_craving",
+                  arguments: JSON.stringify({
+                    taste: "sweet",
+                    style: "traditional",
+                    clarify: false,
+                  }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+  });
+  assert.deepEqual(
+    await planCraving(
+      "Meetha, like what I had at a festival",
+      { taste: "sweet", style: "any" },
+      () => {},
+    ),
+    { taste: "sweet", style: "traditional", clarify: false },
   );
 });

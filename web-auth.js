@@ -121,16 +121,26 @@ export function installWebAuth(app, { defaults, page, getUser }) {
     legacyHeaders: false,
     message: { error: "Please wait a minute and try again." },
   });
-  app.get(["/", "/app", "/index.html"], async (req, res) => {
+  const needsPreferences = (user) =>
+    Boolean(user.email && !user.preferences_set);
+  app.get(["/", "/app", "/index.html", "/preferences"], async (req, res) => {
     res.set("Cache-Control", "no-store");
-    if (!(await getUser(browserToken(req)))) return res.redirect("/login");
+    const user = await getUser(browserToken(req));
+    if (!user) return res.redirect("/login");
+    if (needsPreferences(user)) {
+      if (req.path !== "/preferences") return res.redirect("/preferences");
+      return res.sendFile(page("preferences.html"));
+    }
     if (req.path !== "/app") return res.redirect("/app");
     res.sendFile(page("index.html"));
   });
   app.get(["/login", "/signup"], async (req, res) => {
     res.set("Cache-Control", "no-store");
-    if (req.query.switch !== "1" && (await getUser(browserToken(req))))
-      return res.redirect("/app");
+    if (req.query.switch !== "1") {
+      const user = await getUser(browserToken(req));
+      if (user)
+        return res.redirect(needsPreferences(user) ? "/preferences" : "/app");
+    }
     res.sendFile(page("auth.html"));
   });
   app.get("/api/web/options", (_, res) => res.json({ google: googleReady }));

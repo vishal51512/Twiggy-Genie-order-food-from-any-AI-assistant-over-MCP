@@ -21,7 +21,7 @@ npm ci
 npm start
 ```
 
-Open [Genie](http://localhost:3000). New visitors land on the separate login page, with links to sign up or explicitly continue as a guest. After login, the browser uses an HttpOnly session cookie; logging out revokes it. Editing the profile clears the cart and any pending confirmation.
+Open [Genie](http://localhost:3000). New visitors land on the separate login page, with links to sign up or explicitly continue as a guest. On the first account sign-in, Twiggy asks for city, diet, allergens and budget on a dedicated preferences page. Returning users and demo guests go straight to chat. After login, the browser uses an HttpOnly session cookie; logging out revokes it. Editing the profile clears the cart and any pending confirmation.
 
 1. Try “Order paneer tikka” and then “Swap the paneer for something less spicy”.
 2. Check the preview and say “yes”. Watch status updates in chat or open Orders.
@@ -80,6 +80,12 @@ Search returns up to five matching dishes per open restaurant. Use get_menu for 
 Set `GROQ_API_KEY` in the web service's Environment settings. `GROQ_MODEL` is optional and defaults to the tool-capable `llama-3.3-70b-versatile`. Without a key, Genie runs its deterministic parser. Groq handles requests the parser does not recognize and can only propose a food lookup or clarification. Checkout and dietary checks stay in the app. The current unrecognized chat text goes to Groq, but saved profile details, menu descriptions, cart and confirmation IDs are not sent. Use fictitious data and avoid sharing private details in chat. Requests are bounded by a timeout and per-process limits; on provider errors, Genie falls back to clarification. The README's original score is rules-only; provider tests use a mock.
 
 For an intentional Groq evaluation, set `TWIGGY_EVAL_USE_MODEL=1` and supply `INPUT_USD_PER_MILLION` and `OUTPUT_USD_PER_MILLION`. Missing token counts or rates for reported model calls produce a null cost. Never commit a provider key.
+
+### Try a craving
+
+- **Something sweet but light**: see up to three real catalogue options with a reason, price and ETA. Genie checks the saved diet, allergens and budget and leaves the cart untouched.
+- **Make it creamy**: refine those suggestions without resetting the limits. Choose an option to add it and get a preview; ordering still needs a separate confirmation.
+- Groq (when configured) classifies ambiguous craving language and may prompt for a specific style. It only sees the current text and tentative taste/style labels. The app ranks the dish results; it does not invent sugar, nutrition or allergen information.
 
 ## HTTP endpoints
 
