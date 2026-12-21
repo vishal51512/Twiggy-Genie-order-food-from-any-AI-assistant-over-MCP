@@ -1,6 +1,11 @@
 import { safe } from "./allergens.js";
 import { plan, planCraving } from "./planner.js";
-import { inferCraving, rankCravings } from "./cravings.js";
+import {
+  inferCraving,
+  inferMixedCraving,
+  rankCravings,
+  rankMixedCravings,
+} from "./cravings.js";
 
 const numbers = {
   one: 1,
@@ -286,10 +291,11 @@ export async function chat(message, s, call, emit, p) {
     if (!menu.open || lines.some((d) => !d.dish_id)) return noMatch;
     return add(lines);
   }
+  const mixedCraving = inferMixedCraving(t);
   const refiningCraving =
     previousCraving &&
     !cart.items.length &&
-    /^make (?:it|that) (?:more |less )?(?:fruity|fruit.?based|creamy|traditional|chocolatey|lighter|light|crunchy|crispy|sweet|milder|spicier|cheaper)\b/.test(
+    /^(?:can you )?make (?:it|that) (?:more |less )?(?:fruity|fruit.?based|creamy|traditional|chocolatey|lighter|light|crunchy|crispy|sweet|milder|spicier|cheaper)\b/.test(
       t,
     );
   const swap =
@@ -337,6 +343,67 @@ export async function chat(message, s, call, emit, p) {
       s.filters = f;
       return cart.items.length ? review() : "Your cart is empty.";
     }
+  }
+  if (
+    mixedCraving &&
+    !old &&
+    !swap &&
+    !remove &&
+    (!edit || mixedCraving.clarify)
+  ) {
+    if (mixedCraving.clarify) {
+      s.craving = previousCraving || { taste: "sweet", style: "any" };
+      return wait(mixedCraving.clarify + " Nothing was added.");
+    }
+    if (cap - cart.total < 1) return wait(over);
+    const sort_by = /cheap|lowest price/.test(t)
+      ? "price"
+      : /quick|fast/.test(t)
+        ? "eta"
+        : "rating";
+    // In a sweet + spicy request the spice tag is one requested flavor, not a ban on sweet alternatives.
+    if (mixedCraving.labels.includes("spicy")) delete f.min_spice;
+    const filter = { ...f, max_price: cap - cart.total, sort_by };
+    if (mixedCraving.desserts) filter.taste = "sweet";
+    const rid = cart.items[0]?.restaurant_id;
+    const results = rid
+      ? [await call("get_menu", { ...filter, restaurant_id: rid })]
+      : (await call("search_restaurants", filter)).restaurants;
+    const { exact, choices } = rankMixedCravings(
+      results
+        .filter((r) => r.open)
+        .flatMap((r) =>
+          r.dishes.map((d) => ({
+            ...d,
+            cuisine: r.cuisine,
+            restaurant: r.name,
+            quantity: 1,
+          })),
+        ),
+      mixedCraving.labels,
+      sort_by,
+    );
+    s.craving = {
+      taste:
+        mixedCraving.desserts || mixedCraving.labels.includes("sweet")
+          ? "sweet"
+          : "any",
+      style: "any",
+    };
+    if (!choices.length)
+      return wait(
+        "I couldn’t find a match for those flavors within your budget or dietary limits. Nothing was added.",
+      );
+    s.options = choices;
+    emit({ options: choices });
+    const intro = exact
+      ? "These match both parts of your craving:"
+      : choices.length > 1
+        ? "I couldn’t find one dish that matches both. Here are separate picks, not a meal combo:"
+        : "I couldn’t find one dish that matches both. This option matches one part:";
+    return wait(
+      intro + "\n" + choices.map(pList).join("\n") + "\nWhich would you like?",
+    );
   }
   // Vague cravings only browse. Named dishes and explicit cart edits keep their existing paths.
   const namedDish = keywords(t).some(
