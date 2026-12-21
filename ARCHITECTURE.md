@@ -8,16 +8,16 @@ flowchart LR
     Browser -->|Cart and profile| API
     MCP --> Commerce
     API --> Commerce
-    Commerce --> SQLite
-    Simulator --> SQLite
-    SQLite -->|SSE via API| Browser
+    Commerce --> PostgreSQL
+    Simulator --> PostgreSQL
+    PostgreSQL -->|SSE via API| Browser
 ```
 
 ## Services and ownership
 
 One Node process serves the static web client, REST routes, stateless Streamable HTTP MCP and the status simulator. Genie connects back to /mcp using the official SDK with the caller's token. Every MCP request gets its own server and transport. REST tools and MCP handlers share the same Zod definitions and transactional executor.
 
-SQLite stores users, sessions and orders. The data importer validates restaurant and dish identifiers, joins the menu to its restaurant and omits descriptions. A user owns a JSON profile, one active cart and at most one preview. The cart maps immutable catalogue IDs to quantities. Order receipts snapshot the items, prices and delivery destination. Sessions store SHA-256 digests of random bearer credentials. Passwords use scrypt with a random per-user salt. The authenticated session selects the user, and order queries always include the user ID.
+Supabase PostgreSQL stores users, sessions and orders in a private schema; local development uses PGlite with the same SQL. Each commerce transaction locks its user row to serialize concurrent cart edits and confirmation consumption. The data importer validates restaurant and dish identifiers, joins the menu to its restaurant and omits descriptions. A user owns a JSON profile, one active cart and at most one preview. The cart maps immutable catalogue IDs to quantities. Order receipts snapshot the items, prices and delivery destination. Sessions store SHA-256 digests of random bearer credentials. Passwords use scrypt with a random per-user salt. The authenticated session selects the user, and order queries always include the user ID.
 
 ## Safety and checkout
 
@@ -31,7 +31,7 @@ SQLite stores users, sessions and orders. The data importer validates restaurant
 
 The deterministic English and limited Hinglish parser extracts food terms, quantities and filters. A vague request or multiple alternatives produces one question. A resolved request searches the open catalogue or the current restaurant, chooses a matching dish, adds it and previews. Follow-ups edit the cart or request a milder swap. Browsing returns up to three choices without mutating the cart. A follow-up ordinal resolves against the choices. The usual-order path reads the latest non-cancelled order, checks current availability and adds the items in one transaction. A failed addition rolls the whole change back.
 
-If enabled, the optional model receives an unrecognized user message and a single lookup tool schema. A validated proposal contributes food search terms and a browse, order or clarify intent. It receives no catalogue descriptions, cart history, profile fields or confirmation IDs from the server. A timeout or malformed proposal leads to clarification.
+If enabled, the optional Groq model receives an unrecognized user message and a single lookup tool schema. A validated proposal contributes food search terms and a browse, order or clarify intent. It receives no catalogue descriptions, cart history, profile fields or confirmation IDs from the server. A timeout or malformed proposal leads to clarification.
 
 Only an affirmative reply with a pending preview can trigger placement in Genie. Other turns discard that pending approval. Conversation state is held in process for the active session and browser tab, with one active chat turn per account. Switching sessions or tabs resets pending chat approval. Inactive chat state expires after 30 minutes. A restart loses the conversation and requires a fresh Genie preview. Cart and order data survive process restart when the database file persists. The free Render instance has ephemeral storage. The parser has limited vocabulary and can misread complex negations, compound requests or unfamiliar cuisines. The saved profile is the enforced safety boundary.
 

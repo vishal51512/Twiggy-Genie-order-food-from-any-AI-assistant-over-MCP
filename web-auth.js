@@ -1,3 +1,4 @@
+import { transaction } from "./db.js";
 import { OAuth2Client, CodeChallengeMethod } from "google-auth-library";
 import { rateLimit } from "express-rate-limit";
 import { db, digest, secret, profile } from "./commerce.js";
@@ -6,10 +7,6 @@ const SESSION = "twiggy_session";
 const OAUTH = "twiggy_google_state";
 const DAY = 86400000,
   TEN_MINUTES = 600000;
-db.exec(`
-CREATE TABLE IF NOT EXISTS google_accounts(sub TEXT PRIMARY KEY, user TEXT UNIQUE REFERENCES users(id));
-CREATE TABLE IF NOT EXISTS google_flows(state TEXT PRIMARY KEY, nonce TEXT, verifier TEXT, expires INTEGER);
-`);
 
 function cookie(req, name) {
   const value = (req.headers.cookie || "")
@@ -25,22 +22,28 @@ function options(req) {
 export function browserToken(req) {
   return cookie(req, SESSION);
 }
-export function revokeBrowser(req, res) {
+export async function revokeBrowser(req, res) {
   const previous = browserToken(req);
   if (previous)
-    db.prepare("DELETE FROM sessions WHERE token=?").run(digest(previous));
+    await db
+      .prepare("DELETE FROM twiggy_private.sessions WHERE token=?")
+      .run(digest(previous));
   res.clearCookie(SESSION, options(req));
 }
-export function createBrowserSession(req, res, id) {
-  const previous = browserToken(req);
-  if (previous)
-    db.prepare("DELETE FROM sessions WHERE token=?").run(digest(previous));
-  const token = secret();
-  db.prepare("INSERT INTO sessions VALUES(?,?,?)").run(
-    digest(token),
-    id,
-    Date.now() + DAY,
-  );
+export async function createBrowserSession(req, res, id) {
+  const previous = browserToken(req),
+    token = secret();
+  await transaction(async () => {
+    if (previous)
+      await db
+        .prepare("DELETE FROM twiggy_private.sessions WHERE token=?")
+        .run(digest(previous));
+    await db
+      .prepare(
+        "INSERT INTO twiggy_private.sessions(token,user_id,expires) VALUES(?,?,?)",
+      )
+      .run(digest(token), id, Date.now() + DAY);
+  });
   res.set("Cache-Control", "no-store");
   res.cookie(SESSION, token, { ...options(req), maxAge: DAY });
 }
@@ -85,31 +88,31 @@ function googleClient() {
   );
 }
 
-function googleUser(claims, defaults) {
-  const fromGoogle = db
-    .prepare("SELECT user FROM google_accounts WHERE sub=?")
-    .get(claims.sub);
-  if (fromGoogle) return fromGoogle.user;
-  const email = claims.email.toLowerCase();
-  if (db.prepare("SELECT 1 FROM users WHERE email=?").get(email))
-    throw Error("email_exists");
-  const id = secret();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    db.prepare("INSERT INTO users(id,email,profile) VALUES(?,?,?)").run(
-      id,
-      email,
-      JSON.stringify(profile.parse(defaults)),
-    );
-    db.prepare("INSERT INTO google_accounts VALUES(?,?)").run(claims.sub, id);
-    db.exec("COMMIT");
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
-  return id;
+async function googleUser(claims, defaults) {
+  return transaction(async () => {
+    const fromGoogle = await db
+      .prepare("SELECT user_id FROM twiggy_private.google_accounts WHERE sub=?")
+      .get(claims.sub);
+    if (fromGoogle) return fromGoogle.user_id;
+    const email = claims.email.toLowerCase();
+    if (
+      await db
+        .prepare("SELECT 1 FROM twiggy_private.users WHERE email=?")
+        .get(email)
+    )
+      throw Error("email_exists");
+    const id = secret();
+    await db
+      .prepare(
+        "INSERT INTO twiggy_private.users(id,email,profile) VALUES(?,?,?)",
+      )
+      .run(id, email, JSON.stringify(profile.parse(defaults)));
+    await db
+      .prepare("INSERT INTO twiggy_private.google_accounts VALUES(?,?)")
+      .run(claims.sub, id);
+    return id;
+  });
 }
-
 export function installWebAuth(app, { defaults, page, getUser }) {
   const lock = rateLimit({
     windowMs: 60000,
@@ -118,26 +121,25 @@ export function installWebAuth(app, { defaults, page, getUser }) {
     legacyHeaders: false,
     message: { error: "Please wait a minute and try again." },
   });
-  app.get(["/", "/app", "/index.html"], (req, res) => {
+  app.get(["/", "/app", "/index.html"], async (req, res) => {
     res.set("Cache-Control", "no-store");
-    if (!getUser(browserToken(req))) return res.redirect("/login");
+    if (!(await getUser(browserToken(req)))) return res.redirect("/login");
     if (req.path !== "/app") return res.redirect("/app");
     res.sendFile(page("index.html"));
   });
-  app.get(["/login", "/signup"], (req, res) => {
+  app.get(["/login", "/signup"], async (req, res) => {
     res.set("Cache-Control", "no-store");
-    if (req.query.switch !== "1" && getUser(browserToken(req)))
+    if (req.query.switch !== "1" && (await getUser(browserToken(req))))
       return res.redirect("/app");
     res.sendFile(page("auth.html"));
   });
   app.get("/api/web/options", (_, res) => res.json({ google: googleReady }));
-  app.post("/api/web/guest", lock, allowBrowserWrite, (req, res) => {
+  app.post("/api/web/guest", lock, allowBrowserWrite, async (req, res) => {
     const id = secret();
-    db.prepare("INSERT INTO users(id,profile) VALUES(?,?)").run(
-      id,
-      JSON.stringify(profile.parse(defaults)),
-    );
-    createBrowserSession(req, res, id);
+    await db
+      .prepare("INSERT INTO twiggy_private.users(id,profile) VALUES(?,?)")
+      .run(id, JSON.stringify(profile.parse(defaults)));
+    await createBrowserSession(req, res, id);
     res.json({});
   });
   app.get("/auth/google", lock, async (req, res) => {
@@ -148,13 +150,12 @@ export function installWebAuth(app, { defaults, page, getUser }) {
         nonce = secret();
       const { codeVerifier, codeChallenge } =
         await client.generateCodeVerifierAsync();
-      db.prepare("DELETE FROM google_flows WHERE expires<=?").run(Date.now());
-      db.prepare("INSERT INTO google_flows VALUES(?,?,?,?)").run(
-        digest(state),
-        nonce,
-        codeVerifier,
-        Date.now() + TEN_MINUTES,
-      );
+      await db
+        .prepare("DELETE FROM twiggy_private.google_flows WHERE expires<=?")
+        .run(Date.now());
+      await db
+        .prepare("INSERT INTO twiggy_private.google_flows VALUES(?,?,?,?)")
+        .run(digest(state), nonce, codeVerifier, Date.now() + TEN_MINUTES);
       res.set("Cache-Control", "no-store");
       res.cookie(OAUTH, state, { ...options(req), maxAge: TEN_MINUTES });
       res.redirect(
@@ -182,9 +183,9 @@ export function installWebAuth(app, { defaults, page, getUser }) {
         typeof req.query.code !== "string"
       )
         throw Error("invalid");
-      const flow = db
+      const flow = await db
         .prepare(
-          "DELETE FROM google_flows WHERE state=? AND expires>? RETURNING nonce,verifier",
+          "DELETE FROM twiggy_private.google_flows WHERE state=? AND expires>? RETURNING nonce,verifier",
         )
         .get(digest(state), Date.now());
       if (!flow) throw Error("invalid");
@@ -206,7 +207,7 @@ export function installWebAuth(app, { defaults, page, getUser }) {
         payload.nonce !== flow.nonce
       )
         throw Error("invalid");
-      createBrowserSession(req, res, googleUser(payload, defaults));
+      await createBrowserSession(req, res, await googleUser(payload, defaults));
       res.redirect("/app");
     } catch (e) {
       const reason =

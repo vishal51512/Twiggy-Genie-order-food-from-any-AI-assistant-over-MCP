@@ -458,6 +458,13 @@ async function watch() {
 async function start() {
   icons();
   config = await api("config");
+  if (config.modelProvider === "groq") {
+    const notice = document.createElement("p");
+    notice.className = "model-notice";
+    notice.textContent =
+      "Some requests are sent to Groq for interpretation. Don’t enter private information in chat; use the profile settings for dietary preferences.";
+    $("welcome").append(notice);
+  }
   const hour = Number(
     new Date().toLocaleString("en-GB", {
       hour: "2-digit",

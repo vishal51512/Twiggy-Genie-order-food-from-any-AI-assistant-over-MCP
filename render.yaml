@@ -6,4 +6,8 @@ services:
     healthCheckPath: /api/config
     envVars:
       - key: DB
-        value: /data/twiggy.db
+        value: /data/twiggy-pgdata
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false

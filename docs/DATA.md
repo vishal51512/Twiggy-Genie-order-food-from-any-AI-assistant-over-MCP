@@ -3,7 +3,7 @@
 The organizer’s files have not been obtained. The following is the supported input format. If the downloaded field names or expectations differ, map them in [catalogue.js](../catalogue.js) and [eval.js](../eval.js) and keep the source fixtures unchanged. Save the files under the ignored directory `private-data/`. Use a separate database so old cart IDs cannot refer to a different catalogue.
 
 ```sh
-TWIGGY_DATA=./private-data DB=imported.db npm start
+TWIGGY_DATA=./private-data DB=imported-pgdata npm start
 TWIGGY_DATA=./private-data npm run eval -- ./private-data/intents.json
 ```
 
@@ -23,7 +23,19 @@ id,name,city,cuisine,rating,open,distance_km
 Example dishes.json
 
 ```json
-[{"id":10,"restaurant_id":10,"name":"Plain Dosa","veg":true,"jain":true,"spice":0,"price":99,"prep_minutes":10,"allergens":[]}]
+[
+  {
+    "id": 10,
+    "restaurant_id": 10,
+    "name": "Plain Dosa",
+    "veg": true,
+    "jain": true,
+    "spice": 0,
+    "price": 99,
+    "prep_minutes": 10,
+    "allergens": []
+  }
+]
 ```
 
 - Restaurant and dish IDs are unique within their respective tables. Use strings or numbers. Dish IDs must be globally unique across all restaurants.
@@ -36,11 +48,19 @@ Example dishes.json
 Use an array or an object with an `intents` array. Provide either a single `intent` string or a `turns` array. In CSV, encode structured fields as JSON. The runner sends exactly the supplied turns. Include explicit approval turns for successful checkout and two approvals for amounts above ₹2,000.
 
 ```json
-[{
-  "turns": ["dosa", "make it two", "yes"],
-  "profile": {"diet":"jain","city":"Bengaluru","budget":200},
-  "expected": {"action":"place","quantity":2,"dish_id":"10","max_price":200,"max_eta":16}
-}]
+[
+  {
+    "turns": ["dosa", "make it two", "yes"],
+    "profile": { "diet": "jain", "city": "Bengaluru", "budget": 200 },
+    "expected": {
+      "action": "place",
+      "quantity": 2,
+      "dish_id": "10",
+      "max_price": 200,
+      "max_eta": 16
+    }
+  }
+]
 ```
 
 Actions are `preview`, `refuse`, `clarify`, `browse`, `empty`, `place`, `track` and `cancel`. Optional checks include dish name substring, exact dish_id, restaurant, quantity, diet, exclude_allergens, max_price, max_eta, min_spice and max_spice. Use numeric limits inclusive of their boundary. The runner checks the final requested maximum spice level to support a milder swap. Unknown expectation keys fail validation. The one-row example above was exercised as an import smoke test and is excluded from the 40-case results.

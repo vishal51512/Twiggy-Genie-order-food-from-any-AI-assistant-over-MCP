@@ -75,3 +75,56 @@ test("optional provider cannot propose order placement", async (t) => {
   name = "find_food";
   assert.equal((await plan("find me food", () => {})).query, "dosa");
 });
+
+test("Groq planner uses the fixed Groq endpoint, bounded output and validated lookup", async (t) => {
+  const previous = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = "dummy-test-key";
+  t.after(() => {
+    if (previous == null) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = previous;
+  });
+  let unavailable = false;
+  t.mock.method(globalThis, "fetch", async (url, req) => {
+    assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
+    const body = JSON.parse(req.body);
+    assert.ok(body.model);
+    assert.equal(body.max_completion_tokens, 180);
+    assert.deepEqual(
+      body.tools.map((x) => x.function.name),
+      ["find_food"],
+    );
+    assert.equal(body.messages.length, 2);
+    if (unavailable) return new Response(null, { status: 429 });
+    return Response.json({
+      choices: [
+        {
+          message: {
+            tool_calls: [
+              {
+                function: {
+                  name: "find_food",
+                  arguments: JSON.stringify({
+                    query: "dosa",
+                    intent: "browse",
+                  }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+      usage: { prompt_tokens: 45, completion_tokens: 12 },
+    });
+  });
+  const events = [];
+  assert.deepEqual(
+    await plan("something light and crispy", (x) => events.push(x)),
+    { query: "dosa", intent: "browse" },
+  );
+  assert.deepEqual(events, [{ usage: { input: 45, output: 12 } }]);
+  unavailable = true;
+  assert.equal(
+    await plan("something light and crispy", (x) => events.push(x)),
+    null,
+  );
+});

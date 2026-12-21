@@ -1,8 +1,11 @@
 import { spawn } from "node:child_process";
 
 export async function harness(port, env = {}) {
+  // Never send tests to the configured database or provider accidentally.
+  const { DATABASE_URL, GENIE_API_KEY, GROQ_API_KEY, ...isolated } =
+    process.env;
   const server = spawn(process.execPath, ["server.js"], {
-    env: { ...process.env, PORT: port, DB: ":memory:", FAST: "1", ...env },
+    env: { ...isolated, PORT: port, DB: ":memory:", FAST: "1", ...env },
     stdio: ["ignore", "pipe", "inherit"],
   });
   process.on("exit", () => server.kill());

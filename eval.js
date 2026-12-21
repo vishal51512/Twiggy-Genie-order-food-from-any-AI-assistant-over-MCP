@@ -82,7 +82,15 @@ const suite = file
   : cases.map(synthetic);
 if (!file && source !== "synthetic")
   throw Error("Supply an intent file to evaluate an imported catalogue.");
-const h = await harness(3142);
+const liveModel = process.env.TWIGGY_EVAL_USE_MODEL === "1";
+const h = await harness(
+  3142,
+  liveModel
+    ? {
+        GROQ_API_KEY: process.env.GROQ_API_KEY,
+      }
+    : {},
+);
 const results = [];
 let cost = 0;
 try {
@@ -204,6 +212,7 @@ try {
   }
   const summary = {
     catalogue: source,
+    model: liveModel && process.env.GROQ_API_KEY ? "groq" : "rules-only",
     intents: file ? "imported" : "synthetic",
     passed: results.filter((r) => r.ok).length,
     total: results.length,

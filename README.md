@@ -4,11 +4,11 @@
 
 **Remote MCP endpoint** `https://twiggy-genie-vs.onrender.com/mcp` · Streamable HTTP with bearer authentication.
 
-The free Render service may take a minute to wake and can lose its SQLite database after a restart or deployment. Use test identities and fictitious addresses only.
+The free Render service may take a minute to wake. Supabase-backed sessions and orders survive a Render restart. If no database URL is configured, the local fallback on a free Render instance is ephemeral. Use test identities and fictitious addresses only.
 
 ![Genie chat and cart](docs/genie.png)
 
-A food-ordering simulator with an authenticated Streamable HTTP MCP server, a web chat client and a SQLite commerce service. No payments, live delivery or model key required.
+A food-ordering simulator with an authenticated Streamable HTTP MCP server, a web chat client and a PostgreSQL-backed commerce service. No payments, live delivery or model key required.
 
 **Data status** · The challenge files were unavailable in the checkout. [fixtures.js](fixtures.js) generates **synthetic** menus for 120 restaurants in six cities with 3,000 dish variants. The 40 scenarios in [scenarios.js](scenarios.js) are locally authored. Official catalogue import and evaluation against the organizer's intents remain outstanding. Never rely on these fixtures for real dietary advice.
 
@@ -73,13 +73,13 @@ In MCP Inspector select **Streamable HTTP**, URL `https://twiggy-genie-vs.onrend
 
 Show the preview to the buyer and wait for explicit consent before calling place_order. Above ₹2,000, the first call requests another approval. Ask again, then repeat with the same id and `second_confirmation: true`. If a confirmation expires or the cart changes, preview again.
 
-Search returns up to five matching dishes per open restaurant. Use get_menu for the complete safe selection. Optional filters include query, cuisine, diet, exclude_allergens, min_rating and max_spice. Prices are rupees, ETA is in minutes and spice is 0–3. Cart updates support `mode: "set"`, quantity zero for removal and `replace_id` for atomic swaps. Use `additional` for atomic additions such as `{"dish_id":"r5d1","additional":[{"dish_id":"r5d5","quantity":1}]}`. One restaurant per cart.
+Search returns up to five matching dishes per open restaurant. Use get_menu for the complete safe selection. Optional filters include query, cuisine, diet, exclude_allergens, min_rating and max_spice. Prices are rupees, ETA is in minutes and spice is 0–5. Cart updates support `mode: "set"`, quantity zero for removal and `replace_id` for atomic swaps. Use `additional` for atomic additions such as `{"dish_id":"r5d1","additional":[{"dish_id":"r5d5","quantity":1}]}`. One restaurant per cart.
 
-## Optional model
+## Groq chat (optional for local testing)
 
-Genie runs without credentials using a rule-based agent. To enable model-assisted lookup for unfamiliar requests, set `GENIE_API_KEY` in the server environment. Optional settings are `GENIE_MODEL` (default `gpt-4.1-mini`) and `GENIE_URL` (default OpenAI Chat Completions). Enabling this sends the current unrecognized message to the configured provider. The provider can only propose a food search. The executor retains control over checkout. The free demo uses the local parser. Provider integration tests use a mock.
+Set `GROQ_API_KEY` in the web service's Environment settings. `GROQ_MODEL` is optional and defaults to the tool-capable `llama-3.3-70b-versatile`. Without a key, Genie runs its deterministic parser. Groq handles requests the parser does not recognize and can only propose a food lookup or clarification. Checkout and dietary checks stay in the app. The current unrecognized chat text goes to Groq, but saved profile details, menu descriptions, cart and confirmation IDs are not sent. Use fictitious data and avoid sharing private details in chat. Requests are bounded by a timeout and per-process limits; on provider errors, Genie falls back to clarification. The README's original score is rules-only; provider tests use a mock.
 
-For priced model runs supply `INPUT_USD_PER_MILLION` and `OUTPUT_USD_PER_MILLION`. Missing token counts or rates for reported model calls produce a null cost. Never commit a provider key.
+For an intentional Groq evaluation, set `TWIGGY_EVAL_USE_MODEL=1` and supply `INPUT_USD_PER_MILLION` and `OUTPUT_USD_PER_MILLION`. Missing token counts or rates for reported model calls produce a null cost. Never commit a provider key.
 
 ## HTTP endpoints
 
@@ -100,7 +100,7 @@ npm run verify -- https://twiggy-genie-vs.onrender.com
 CHROMIUM=/usr/bin/chromium npm run smoke
 ```
 
-Seventeen tests cover real client negotiation and schemas, auth, isolation, diet, allergies, closed restaurants, stale and replayed confirmations, price limits, double approval, cancellation and the simulator. The Chromium smoke test captures two viewport sizes and checks mobile checkout, live status and a second browser adding to a group cart.
+The automated tests cover real client negotiation and schemas, auth, isolation, diet, allergies, closed restaurants, stale and replayed confirmations, price limits, double approval, cancellation and the simulator. The Chromium smoke test captures two viewport sizes and checks mobile checkout, live status and a second browser adding to a group cart.
 
 | Docker build, synthetic suite             | Result |
 | ----------------------------------------- | -----: |
@@ -116,7 +116,18 @@ The first run passed 37/40. “Coffee” matched Filter Coffee House and selecte
 
 ## Deployment
 
-Use a single Node 24 service, TLS termination, a writable persistent volume and unbuffered streaming responses. PORT defaults to 3000 and DB defaults to twiggy.db. The included Render Blueprint specifies a free demo with ephemeral storage. Use the Docker volume below for local persistence.
+Use a single Node 24 service with TLS termination and unbuffered streaming responses. Set these values in Render rather than committing them:
+
+| Variable           | Purpose                                                                                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`     | Supabase **Session pooler** PostgreSQL connection string (port 5432). Copy it from **Connect** and replace the password placeholder with the URL-encoded database password. Do not use a Supabase browser API key. |
+| `SUPABASE_CA_CERT` | The database CA PEM from Supabase if it is not already trusted by Node. TLS verification stays enabled.                                                                                                            |
+| `GROQ_API_KEY`     | Groq API key.                                                                                                                                                                                                      |
+| `GROQ_MODEL`       | Optional Groq tool-capable model override.                                                                                                                                                                         |
+
+On first boot Twiggy creates its own private schema (`db/schema.sql`), not public tables. The configured database role needs permission to create and own that schema. Use an empty app project or a project you explicitly intend to use for Twiggy. The old SQLite demo database is **not** imported; this switch starts new sessions and orders. Catalogue fixtures still come from the file importer. The auth cookies, MCP bearer contract, and eval token endpoint are unchanged. Use a fresh guest after the switch.
+
+Local tests use an isolated in-memory PostgreSQL engine. Local development without `DATABASE_URL` uses PGlite with the `DB` directory (default `twiggy-pgdata`), not Supabase. The Docker volume below is for this local fallback.
 
 ```sh
 docker build -t twiggy-genie .
