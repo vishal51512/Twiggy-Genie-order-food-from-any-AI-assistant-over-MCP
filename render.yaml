@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    plan: starter
+    healthCheckPath: /
+    disk:
+      name: twiggy-data
+      mountPath: /data
+      sizeGB: 1

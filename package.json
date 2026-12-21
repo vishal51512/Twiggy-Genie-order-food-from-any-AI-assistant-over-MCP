@@ -1,0 +1,39 @@
+{
+  "name": "twiggy-genie-order-food-from-any-ai-assistant-over-mcp",
+  "version": "1.0.0",
+  "description": "Twiggy food ordering simulator, Streamable HTTP MCP server and Genie chat",
+  "main": "server.js",
+  "scripts": {
+    "test": "node --test",
+    "start": "node server.js",
+    "eval": "node eval.js",
+    "smoke": "node smoke.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vishal51512/Twiggy-Genie-order-food-from-any-AI-assistant-over-MCP.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/vishal51512/Twiggy-Genie-order-food-from-any-AI-assistant-over-MCP/issues"
+  },
+  "homepage": "https://github.com/vishal51512/Twiggy-Genie-order-food-from-any-AI-assistant-over-MCP#readme",
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "@fontsource/fraunces": "^5.3.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "express": "^5.3.0",
+    "lucide": "^1.94.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

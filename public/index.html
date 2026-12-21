@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Twiggy Genie</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script defer src="/icons.js"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg width="35" height="38" viewBox="0 0 40 40" fill="#078658">
+          <path
+            d="M17 4Q19 4 20 10Q22 18 32 19Q38 21 32 23Q22 24 20 33Q18 41 15 33Q13 24 5 23Q-3 21 5 19Q13 17 15 9Q16 4 17 4"
+          />
+          <path d="M32 0Q33 8 40 8Q33 9 32 16Q31 9 24 8Q31 7 32 0" /></svg
+        >Twiggy<span>Genie</span>
+      </div>
+      <button id="locationBtn">
+        <i data-lucide="map-pin"></i><span id="city">Bengaluru</span
+        ><i data-lucide="chevron-down"></i>
+      </button>
+      <div class="space"></div>
+      <button id="history">
+        <i data-lucide="receipt-text"></i><span>Orders</span></button
+      ><button id="cartBtn" aria-label="Cart">
+        <i data-lucide="shopping-bag"></i></button
+      ><button id="account" aria-label="Profile">
+        <i data-lucide="user-round"></i>
+      </button>
+    </header>
+    <main>
+      <section>
+        <nav>
+          <button id="reset"><i data-lucide="square-pen"></i>New chat</button
+          ><button
+            id="sound"
+            aria-label="Spoken replies"
+            title="Spoken replies"
+          >
+            <i data-lucide="volume-x"></i>
+          </button>
+        </nav>
+        <div id="feed">
+          <div id="welcome">
+            <div class="art genie"></div>
+            <h1>What are you <em>craving?</em></h1>
+            <p>
+              Tell me your mood, budget or cravings. I’ll find the perfect meal.
+            </p>
+            <div class="cards">
+              <button data-ask="Spicy biryani under ₹300">
+                Spicy<br />biryani<i data-lucide="arrow-up-right"></i>
+                <div class="art rice"></div>
+              </button>
+              <button data-ask="Pizza under ₹250">
+                Pizza<br />under ₹250<i data-lucide="arrow-up-right"></i>
+                <div class="art pizza"></div>
+              </button>
+              <button data-ask="Healthy salad">
+                Something<br />healthy<i data-lucide="arrow-up-right"></i>
+                <div class="art salad"></div>
+              </button>
+            </div>
+          </div>
+          <div id="messages" aria-live="polite"></div>
+        </div>
+        <footer>
+          <div class="chips">
+            <button data-ask="Something spicy under ₹200">
+              <i data-lucide="indian-rupee"></i>Under ₹200</button
+            ><button data-ask="Quick meal within 20 minutes">
+              <i data-lucide="timer"></i>Under 20 min</button
+            ><button data-ask="Surprise me">
+              <i data-lucide="shuffle"></i>Surprise me
+            </button>
+          </div>
+          <form id="composer">
+            <input
+              id="prompt"
+              placeholder="Ask Genie for anything you're craving..."
+              aria-label="Message Genie"
+              autocomplete="off"
+              required
+              maxlength="500"
+            /><button type="button" id="mic" aria-label="Use microphone">
+              <i data-lucide="mic"></i></button
+            ><button id="send" aria-label="Send">
+              <i data-lucide="arrow-up"></i>
+            </button>
+          </form>
+          <small
+            ><i data-lucide="shield-check"></i>Genie always asks before placing
+            an order</small
+          >
+        </footer>
+      </section>
+      <aside>
+        <div class="row title">
+          <i data-lucide="shopping-bag"></i>Your cart <span id="counter">0</span
+          ><button id="hideCart" aria-label="Close cart">
+            <i data-lucide="x"></i>
+          </button>
+        </div>
+        <div id="basket"></div>
+        <div class="prefs">
+          <div class="row">
+            <i data-lucide="sliders-horizontal"></i>Your preferences<button
+              id="edit"
+            >
+              Edit
+            </button>
+          </div>
+          <div id="tags"></div>
+        </div>
+      </aside>
+    </main>
+    <template id="empty"
+      ><div class="empty">
+        <svg
+          viewBox="0 0 150 130"
+          width="147"
+          fill="none"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <circle cx="75" cy="63" r="54" fill="#f0f8ef" />
+          <ellipse cx="76" cy="112" rx="43" ry="4" fill="#dceadd" />
+          <g stroke="#589374" stroke-width="2.6">
+            <path
+              d="M46 45L40 101Q39 111 49 111H101Q111 111 110 101L104 45Z"
+              fill="#deefdf"
+            />
+            <path
+              d="M46 45L40 101Q39 111 49 111H89Q98 111 97 101L92 45Z"
+              fill="#fffef6"
+            />
+            <path d="M56 51V38A13 13 0 0 1 82 38V51M60 76Q69 86 78 76" />
+            <path d="M57 68v3M81 68v3" stroke-width="4" />
+            <path d="M21 70h8m-4-4v8m90-46h12m-6-6v12" />
+          </g>
+          <path
+            d="M31 24q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10M123 77q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9"
+            fill="#efb349"
+          />
+        </svg>
+        <h3>Your cart is empty</h3>
+        <p>Items you add with Genie<br />will show up here.</p>
+      </div></template
+    >
+    <dialog id="modal">
+      <button id="closeBtn" aria-label="Close"><i data-lucide="x"></i></button>
+      <div id="body"></div>
+    </dialog>
+  </body>
+</html>
