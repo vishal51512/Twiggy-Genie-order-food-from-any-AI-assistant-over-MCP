@@ -652,3 +652,17 @@ select,
     display: none;
   }
 }
+
+.voice-status {
+  margin: 0.3rem 0 0;
+  font-size: 0.8rem;
+}
+.voice-status:empty {
+  display: none;
+}
+#mic[aria-pressed="true"] {
+  color: #b42318;
+}
+.voice-disclosure:not([hidden]) {
+  display: block;
+}

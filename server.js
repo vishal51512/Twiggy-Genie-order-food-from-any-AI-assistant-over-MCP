@@ -1,5 +1,6 @@
 import { transaction, databaseMode } from "./db.js";
 import { modelProvider } from "./planner.js";
+import { audioFormat, audioLimit, transcribeAudio } from "./voice.js";
 import { fileURLToPath } from "node:url";
 import {
   allowBrowserWrite,
@@ -117,6 +118,7 @@ app.get("/api/config", (_, res) =>
     source,
     model: Boolean(modelProvider()),
     modelProvider: modelProvider(),
+    voiceTranscription: Boolean(process.env.GROQ_API_KEY),
     database: databaseMode,
   }),
 );
@@ -395,6 +397,53 @@ app.get("/api/events", (req, res) => {
     clearTimeout(deadline);
   });
 });
+const readAudio = express.raw({
+  type: (req) => Boolean(audioFormat(req.get("Content-Type"))),
+  limit: audioLimit,
+  inflate: false,
+});
+app.post(
+  "/api/voice/transcribe",
+  (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    if (!browserToken(req) || req.get("Authorization")) {
+      return res
+        .status(401)
+        .json({ error: "Open the Twiggy web chat to use voice." });
+    }
+    allowBrowserWrite(req, res, next);
+  },
+  rateLimit({
+    windowMs: 60000,
+    limit: 8,
+    message: {
+      error: "Too many voice recordings. Wait a minute or type instead.",
+    },
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
+  (req, res, next) =>
+    readAudio(req, res, (err) => {
+      if (!err) return next();
+      if (err.status === 413)
+        return res
+          .status(413)
+          .json({ error: "Recording is too large. Try a shorter phrase." });
+      return res
+        .status(400)
+        .json({
+          error: "Couldn’t read the audio recording. Please try again.",
+        });
+    }),
+  async (req, res) => {
+    const { status, body } = await transcribeAudio(
+      req.body,
+      req.get("Content-Type"),
+      process.env.GROQ_API_KEY,
+    );
+    return res.status(status).json(body);
+  },
+);
 app.post("/api/chat", async (req, res) => {
   const message = z.string().trim().min(1).max(500).parse(req.body.message),
     id = req.user.id;

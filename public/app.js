@@ -207,7 +207,7 @@ async function ask(message) {
         "beforeend",
         '<button class="primary" data-ask="yes">Yes, place order</button>',
       );
-    if (voice && answer && window.speechSynthesis)
+    if (voice && !recording && answer && window.speechSynthesis)
       speechSynthesis.speak(new SpeechSynthesisUtterance(answer.textContent));
     await refresh();
   } catch (e) {
@@ -341,18 +341,149 @@ $("sound").onclick = () => {
   icons();
   if (!voice) window.speechSynthesis?.cancel();
 };
-$("mic").onclick = () => {
-  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Speech)
-    return alert("Speech recognition is unavailable in this browser.");
-  const rec = new Speech();
-  rec.lang = "en-IN";
-  rec.onresult = (e) => ($("prompt").value = e.results[0][0].transcript);
-  rec.onend = () => ($("mic").style.color = "");
-  rec.onerror = (e) => alert(e.error);
-  rec.start();
-  $("mic").style.color = "red";
+const mic = $("mic");
+let recording = null;
+const voiceStatus = (text) => {
+  $("voice-status").textContent = text;
 };
+function micState(active) {
+  mic.setAttribute("aria-pressed", String(active));
+  mic.setAttribute(
+    "aria-label",
+    active ? "Stop and transcribe" : "Use microphone",
+  );
+}
+function endRecording(clip, upload) {
+  clip.upload = upload;
+  clearTimeout(clip.timer);
+  if (clip.recorder.state !== "inactive") clip.recorder.stop();
+  clip.stream.getTracks().forEach((track) => track.stop());
+  micState(false);
+  mic.disabled = true;
+}
+mic.onclick = async () => {
+  if (recording) {
+    voiceStatus("Transcribing your recording…");
+    endRecording(recording, true);
+    return;
+  }
+  if (!config?.voiceTranscription)
+    return voiceStatus(
+      "Voice transcription is unavailable. You can still type.",
+    );
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+    return voiceStatus(
+      "This browser can’t record audio here. Try Chrome or type instead.",
+    );
+  let stream;
+  mic.disabled = true;
+  voiceStatus("Waiting for microphone access…");
+  try {
+    const mimeType = [
+      "audio/webm;codecs=opus",
+      "audio/mp4",
+      "audio/ogg;codecs=opus",
+    ].find((type) => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) {
+      voiceStatus(
+        "This browser’s recording format isn’t supported. Try Chrome.",
+      );
+      return;
+    }
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const recorder = new MediaRecorder(stream, {
+      mimeType,
+      audioBitsPerSecond: 64000,
+    });
+    const clip = {
+      recorder,
+      stream,
+      audio: [],
+      upload: false,
+      draft: $("prompt").value,
+    };
+    recorder.ondataavailable = (e) => {
+      if (e.data.size) clip.audio.push(e.data);
+    };
+    recorder.onerror = () => {
+      voiceStatus("The recording failed. Check your mic and try again.");
+      endRecording(clip, false);
+      recording = null;
+      mic.disabled = false;
+    };
+    recorder.onstop = async () => {
+      if (recording !== clip) return;
+      try {
+        if (!clip.upload) return;
+        const blob = new Blob(clip.audio, {
+          type: recorder.mimeType || mimeType,
+        });
+        if (blob.size < 128)
+          throw Error(
+            "No usable audio was recorded. Try speaking for a few seconds.",
+          );
+        if (blob.size > 384 * 1024)
+          throw Error("Recording is too large. Try a shorter phrase.");
+        const response = await fetch("/api/voice/transcribe", {
+          method: "POST",
+          body: blob,
+          signal: AbortSignal.timeout(17000),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || typeof data.text !== "string")
+          throw Error(
+            data.error ||
+              "Couldn’t transcribe that recording. You can still type.",
+          );
+        const input = $("prompt");
+        if (input.value !== clip.draft && input.value.trim()) {
+          voiceStatus("Your typed draft was kept. Recorded text: " + data.text);
+        } else {
+          input.value = data.text;
+          input.focus();
+          voiceStatus("Transcript ready. Check it, then press Send.");
+        }
+      } catch (e) {
+        voiceStatus(
+          e.name === "TimeoutError"
+            ? "Transcription timed out. Try again or type instead."
+            : e.message,
+        );
+      } finally {
+        clip.audio.length = 0;
+        recording = null;
+        mic.disabled = false;
+      }
+    };
+    window.speechSynthesis?.cancel();
+    recorder.start();
+    recording = clip;
+    micState(true);
+    voiceStatus(
+      "Recording… Speak now. Tap the mic again to stop and transcribe.",
+    );
+    clip.timer = setTimeout(() => {
+      voiceStatus(
+        "Recording limit reached. Try a shorter phrase and stop within 15 seconds.",
+      );
+      endRecording(clip, false);
+    }, 15000);
+  } catch (e) {
+    stream?.getTracks().forEach((track) => track.stop());
+    voiceStatus(
+      e.name === "NotAllowedError"
+        ? "Microphone access is blocked. Allow it in site settings or type instead."
+        : e.name === "NotFoundError"
+          ? "No microphone found. Connect one or type instead."
+          : "Couldn’t access the microphone. Check your input device or type instead.",
+    );
+  } finally {
+    if (!recording) mic.disabled = false;
+  }
+};
+window.addEventListener("pagehide", () => {
+  if (recording?.recorder.state === "recording") endRecording(recording, false);
+});
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-ask]");
   if (b) ask(b.dataset.ask);
@@ -458,6 +589,7 @@ async function watch() {
 async function start() {
   icons();
   config = await api("config");
+  $("voice-disclosure").hidden = !config.voiceTranscription;
   if (config.modelProvider === "groq") {
     const notice = document.createElement("p");
     notice.className = "model-notice";
