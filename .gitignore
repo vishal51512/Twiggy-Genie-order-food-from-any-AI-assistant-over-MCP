@@ -7,3 +7,6 @@ private-data/
 eval-report.json
 
 twiggy-pgdata/
+/public/icons.js
+/public/sans.woff2
+/public/italic.woff2

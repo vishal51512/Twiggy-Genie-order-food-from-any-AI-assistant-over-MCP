@@ -114,6 +114,22 @@ The Docker build runs the tests and synthetic evaluations in an isolated stage. 
 
 The first run passed 37/40. “Coffee” matched Filter Coffee House and selected a dosa. Genie now checks the requested food against the dish and cuisine after restaurant search. Preserving “peanut” in positive requests and normalizing “biriyani” fixed the other two failures.
 
+## Vercel deployment
+
+Vercel runs this Express app as a Node.js function. Deploy from the repository
+root using the Express preset. Use an IPv4 Supabase transaction pooler DSN in
+`DATABASE_URL` for Vercel. Supply it only as a server-side sensitive variable.
+For a pre-created private schema, set `TWIGGY_SCHEMA_MANAGED=1`; apply
+`db/schema.sql` and grant the runtime role access to the private schema first.
+The HTML views are served by Express, while Vercel serves static assets.
+Cart, auth and chat state live in PostgreSQL, so they work across function
+instances. Live status streams reconnect; order status advances when queried.
+
+Set `GROQ_API_KEY` on Vercel to enable Groq. With Google OAuth, update the exact
+authorized redirect URI to the Vercel production origin followed by
+`/auth/google/callback`, and set `TWIGGY_PUBLIC_ORIGIN` to that origin before
+enabling Google. The MCP and evaluator paths remain `/mcp` and `/api/eval/token`.
+
 ## Deployment
 
 Use a single Node 24 service with TLS termination and unbuffered streaming responses. Set these values in Render rather than committing them:
