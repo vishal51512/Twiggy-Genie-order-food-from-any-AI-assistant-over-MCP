@@ -24,3 +24,11 @@ CREATE TABLE IF NOT EXISTS twiggy_private.google_flows (
 );
 CREATE INDEX IF NOT EXISTS twiggy_order_history ON twiggy_private.orders(user_id,placed DESC,seq DESC);
 CREATE INDEX IF NOT EXISTS twiggy_session_expiry ON twiggy_private.sessions(expires);
+CREATE TABLE IF NOT EXISTS twiggy_private.chat_state (
+  user_id TEXT PRIMARY KEY REFERENCES twiggy_private.users(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '{}',
+  expires BIGINT NOT NULL,
+  busy_until BIGINT NOT NULL,
+  lease_id TEXT NOT NULL
+);

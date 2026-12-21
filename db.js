@@ -3,7 +3,11 @@ import { readFile } from "node:fs/promises";
 import pg from "pg";
 
 const storage = new AsyncLocalStorage();
-const url = process.env.DATABASE_URL?.trim();
+const url = (process.env.DATABASE_URL || process.env.POSTGRES_URL)?.trim();
+if (process.env.VERCEL && !url)
+  throw Error(
+    "Set the server-side PostgreSQL connection in Vercel before starting Twiggy.",
+  );
 export const databaseMode = url ? "supabase-postgres" : "local-postgres";
 const schema = await readFile(
   new URL("./db/schema.sql", import.meta.url),
@@ -29,14 +33,18 @@ if (url) {
   );
   const client = await pool.connect();
   try {
-    await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(71645216)");
-    await client.query(schema);
-    await client.query("COMMIT");
+    if (process.env.TWIGGY_SCHEMA_MANAGED === "1") {
+      await client.query("SELECT 1 FROM twiggy_private.chat_state LIMIT 0");
+    } else {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(71645216)");
+      await client.query(schema);
+      await client.query("COMMIT");
+    }
   } catch {
     await client.query("ROLLBACK").catch(() => {});
     throw Error(
-      "Unable to initialize Twiggy PostgreSQL schema. Check the database URL, CA certificate, and migration permissions.",
+      "Unable to initialize Twiggy PostgreSQL schema. Check the connection, certificate, and schema permissions.",
     );
   } finally {
     client.release();

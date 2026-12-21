@@ -25,14 +25,14 @@ import {
   digest,
   check,
   specs,
+  simulate,
 } from "./commerce.js";
-import { connect } from "./client.js";
 import { chat } from "./agent.js";
-const app = express(),
-  port = Number(process.env.PORT || 3000),
-  base = "http://127.0.0.1:" + port;
+const app = express();
+const port = Number(process.env.PORT || 3000);
 app.disable("x-powered-by");
-if (process.env.RENDER === "true") app.set("trust proxy", 1);
+if (process.env.RENDER === "true" || process.env.VERCEL)
+  app.set("trust proxy", 1);
 app.use((req, res, next) => {
   res.set({
     "Content-Security-Policy":
@@ -60,17 +60,41 @@ const webDefaults = {
 };
 installWebAuth(app, {
   defaults: webDefaults,
-  page: (name) => fileURLToPath(new URL("./public/" + name, import.meta.url)),
+  page: (name) =>
+    name === "index.html"
+      ? fileURLToPath(new URL("./views/index.html", import.meta.url))
+      : fileURLToPath(new URL("./views/auth.html", import.meta.url)),
   getUser,
 });
 app.use(express.static("public", { index: false }));
-for (const [url, path] of Object.entries({
-  "icons.js": "lucide/dist/umd/lucide.min.js",
-  "sans.woff2":
-    "@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2",
-  "italic.woff2": "@fontsource/fraunces/files/fraunces-latin-500-italic.woff2",
-}))
-  app.get("/" + url, (_, res) => res.sendFile(path, { root: "node_modules" }));
+// Static literal paths let Vercel include these runtime assets in its function bundle.
+app.get("/icons.js", (_, res) =>
+  res.sendFile(
+    fileURLToPath(
+      new URL("./node_modules/lucide/dist/umd/lucide.min.js", import.meta.url),
+    ),
+  ),
+);
+app.get("/sans.woff2", (_, res) =>
+  res.sendFile(
+    fileURLToPath(
+      new URL(
+        "./node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2",
+        import.meta.url,
+      ),
+    ),
+  ),
+);
+app.get("/italic.woff2", (_, res) =>
+  res.sendFile(
+    fileURLToPath(
+      new URL(
+        "./node_modules/@fontsource/fraunces/files/fraunces-latin-500-italic.woff2",
+        import.meta.url,
+      ),
+    ),
+  ),
+);
 const derive = async (password, salt) =>
   (await promisify(scrypt)(password, salt, 64)).toString("hex");
 async function session(id, res) {
@@ -200,6 +224,7 @@ app.post("/mcp", async (req, res) => {
   const server = new McpServer({ name: "Twiggy", version: "1.0.0" });
   for (const [name, [description, input, outputSchema]] of Object.entries(
     specs,
+    simulate,
   )) {
     server.registerTool(
       name,
@@ -229,33 +254,61 @@ app.post("/mcp", async (req, res) => {
   await transport.handleRequest(req, res, req.body);
 });
 app.all("/mcp", (_, res) => res.sendStatus(405));
-const states = new Map(),
-  busy = new Set();
-setInterval(async () => {
-  for (const [key, state] of states)
-    if (state.active < Date.now() - 1800000 && !busy.has(key))
-      states.delete(key);
-  try {
-    await db
-      .prepare("DELETE FROM twiggy_private.sessions WHERE expires<=?")
-      .run(Date.now());
-    await db
-      .prepare("DELETE FROM twiggy_private.invites WHERE expires<=?")
-      .run(Date.now());
-    await db
-      .prepare("DELETE FROM twiggy_private.google_flows WHERE expires<=?")
-      .run(Date.now());
-  } catch {
-    console.error("Twiggy session maintenance failed");
-  }
-}, 600000).unref();
+if (!process.env.VERCEL)
+  setInterval(async () => {
+    try {
+      await db
+        .prepare("DELETE FROM twiggy_private.sessions WHERE expires<=?")
+        .run(Date.now());
+      await db
+        .prepare("DELETE FROM twiggy_private.invites WHERE expires<=?")
+        .run(Date.now());
+      await db
+        .prepare("DELETE FROM twiggy_private.google_flows WHERE expires<=?")
+        .run(Date.now());
+      await db
+        .prepare(
+          "DELETE FROM twiggy_private.chat_state WHERE expires<=? AND busy_until<=?",
+        )
+        .run(Date.now(), Date.now());
+    } catch {
+      console.error("Twiggy maintenance failed");
+    }
+  }, 600000).unref();
+
+async function acquireChat(id, sessionId) {
+  const now = Date.now(),
+    leaseId = secret();
+  const row = await db
+    .prepare(
+      `
+    INSERT INTO twiggy_private.chat_state AS prior(user_id,session_id,payload,expires,busy_until,lease_id)
+    VALUES (?,?,'{}',?,?,?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      payload=CASE WHEN prior.session_id=excluded.session_id AND prior.expires>? THEN prior.payload ELSE '{}' END,
+      session_id=excluded.session_id, expires=excluded.expires, busy_until=excluded.busy_until, lease_id=excluded.lease_id
+    WHERE prior.busy_until<=?
+    RETURNING payload`,
+    )
+    .get(id, sessionId, now + 1800000, now + 60000, leaseId, now, now);
+  check(row, "Please wait for Genie");
+  return { state: JSON.parse(row.payload), leaseId };
+}
 app.get("/api/profile", (req, res) =>
   res.json({ ...JSON.parse(req.user.profile), email: req.user.email }),
 );
 app.put("/api/profile", async (req, res) => {
   const p = profile.parse(req.body);
-  check(!busy.has(req.user.id), "Finish the current request first");
   await transaction(async () => {
+    const active = await db
+      .prepare(
+        "SELECT busy_until FROM twiggy_private.chat_state WHERE user_id=? FOR UPDATE",
+      )
+      .get(req.user.id);
+    check(
+      !active || Number(active.busy_until) <= Date.now(),
+      "Finish the current request first",
+    );
     await db
       .prepare(
         "UPDATE twiggy_private.users SET profile=?,preview=NULL,cart='{}' WHERE id=?",
@@ -264,8 +317,10 @@ app.put("/api/profile", async (req, res) => {
     await db
       .prepare("DELETE FROM twiggy_private.invites WHERE owner=?")
       .run(req.user.id);
+    await db
+      .prepare("DELETE FROM twiggy_private.chat_state WHERE user_id=?")
+      .run(req.user.id);
   });
-  states.delete(req.user.id);
   res.json({ ...p, email: req.user.email });
 });
 app.post("/api/logout", async (req, res) => {
@@ -273,7 +328,6 @@ app.post("/api/logout", async (req, res) => {
     .prepare("DELETE FROM twiggy_private.sessions WHERE token=?")
     .run(digest(req.token));
   if (browserToken(req) === req.token) await revokeBrowser(req, res);
-  states.delete(req.user.id);
   res.json({});
 });
 app.post("/api/group/:action", async (req, res) =>
@@ -282,8 +336,9 @@ app.post("/api/group/:action", async (req, res) =>
 app.post("/api/tools/:name", async (req, res) =>
   res.json(await execute(req.user.id, req.params.name, req.body)),
 );
-app.get("/api/orders", async (req, res) =>
-  res.json(
+app.get("/api/orders", async (req, res) => {
+  await simulate(req.user.id);
+  return res.json(
     (
       await db
         .prepare(
@@ -295,18 +350,20 @@ app.get("/api/orders", async (req, res) =>
       order_id: o.id,
       status: o.status,
     })),
-  ),
-);
+  );
+});
 app.get("/api/events", (req, res) => {
   res.set({ "Content-Type": "text/event-stream", "X-Accel-Buffering": "no" });
   res.flushHeaders();
   let previous = "",
     ticks = 0,
     polling = false;
+  const deadline = setTimeout(() => res.end(), 23000);
   const timer = setInterval(async () => {
     if (polling) return;
     polling = true;
     try {
+      await simulate(req.user.id);
       const current = await db
         .prepare(
           "SELECT u.cart, o.id, o.status FROM twiggy_private.users u JOIN twiggy_private.sessions s ON s.user_id=u.id LEFT JOIN LATERAL (SELECT id,status FROM twiggy_private.orders WHERE user_id=u.id ORDER BY placed DESC,seq DESC LIMIT 1) o ON true WHERE s.token=? AND s.expires>?",
@@ -328,34 +385,28 @@ app.get("/api/events", (req, res) => {
       polling = false;
     }
   }, 1000);
-  res.on("close", () => clearInterval(timer));
+  res.on("close", () => {
+    clearInterval(timer);
+    clearTimeout(deadline);
+  });
 });
 app.post("/api/chat", async (req, res) => {
   const message = z.string().trim().min(1).max(500).parse(req.body.message),
     id = req.user.id;
-  check(!busy.has(id), "Please wait for Genie");
-  busy.add(id);
+  const sessionId = digest(req.token + (req.get("X-Genie-Conversation") || ""));
+  const { state, leaseId } = await acquireChat(id, sessionId);
   res.set({
     "Content-Type": "application/x-ndjson",
     "X-Accel-Buffering": "no",
   });
-  let client;
-  const emit = (data) => res.write(JSON.stringify(data) + "\n");
-  const sessionId = digest(req.token + (req.get("X-Genie-Conversation") || ""));
-  const previous = states.get(id);
-  const state =
-    previous?.sessionId === sessionId && previous.active > Date.now() - 1800000
-      ? previous
-      : { sessionId };
-  state.active = Date.now();
-  states.set(id, state);
+  const emit = (data) => {
+    if (!res.destroyed) res.write(JSON.stringify(data) + "\n");
+  };
   try {
-    client = await connect(base, req.token);
+    // Same validated backend as the public MCP endpoint, without a loopback server.
     const call = async (name, args = {}) => {
       emit({ tool: name });
-      const r = await client.callTool({ name, arguments: args });
-      if (r.isError) throw Error(r.content[0].text);
-      return r.structuredContent;
+      return execute(id, name, args);
     };
     const reply = await chat(
       message,
@@ -366,29 +417,38 @@ app.post("/api/chat", async (req, res) => {
     );
     for (const word of reply.match(/\S+\s*/g) || []) {
       emit({ text: word });
-      if (!process.env.FAST) await new Promise((r) => setTimeout(r, 19));
+      if (!process.env.FAST && !process.env.VERCEL)
+        await new Promise((r) => setTimeout(r, 19));
     }
   } catch (e) {
     state.pending = null;
     emit({ error: true, text: e.message.slice(0, 180) });
   } finally {
-    busy.delete(id);
+    try {
+      await db
+        .prepare(
+          "UPDATE twiggy_private.chat_state SET payload=?,busy_until=0,expires=? WHERE user_id=? AND lease_id=?",
+        )
+        .run(JSON.stringify(state), Date.now() + 1800000, id, leaseId);
+    } catch {
+      console.error("Twiggy could not save chat state");
+    }
     res.end();
-    await client?.close();
   }
 });
 app.use((err, req, res, next) =>
-  res
-    .status(400)
-    .json({
-      error:
-        err.issues?.[0]?.message ||
-        (/^[0-9A-Z]{5}$/.test(err.code || "")
-          ? "Could not complete that request."
-          : err.message.slice(0, 160)),
-    }),
+  res.status(400).json({
+    error:
+      err.issues?.[0]?.message ||
+      (/^[0-9A-Z]{5}$/.test(err.code || "")
+        ? "Could not complete that request."
+        : err.message.slice(0, 160)),
+  }),
 );
-app.listen(port, "0.0.0.0", (err) => {
-  if (err) throw err;
-  console.log("Twiggy listening on " + port);
-});
+if (!process.env.VERCEL)
+  app.listen(port, "0.0.0.0", (err) => {
+    if (err) throw err;
+    console.log("Twiggy listening on " + port);
+  });
+
+export default app;

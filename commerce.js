@@ -155,17 +155,18 @@ export async function simulate(user) {
     .run(now, now, now, now, ...(user == null ? [] : [user]));
 }
 let simulating = false;
-setInterval(async () => {
-  if (simulating) return;
-  simulating = true;
-  try {
-    await simulate();
-  } catch {
-    console.error("Twiggy order simulator could not update state");
-  } finally {
-    simulating = false;
-  }
-}, 1000).unref();
+if (!process.env.VERCEL)
+  setInterval(async () => {
+    if (simulating) return;
+    simulating = true;
+    try {
+      await simulate();
+    } catch {
+      console.error("Twiggy order simulator could not update state");
+    } finally {
+      simulating = false;
+    }
+  }, 1000).unref();
 
 export async function execute(user, name, args) {
   check(Object.hasOwn(specs, name), "Unknown tool");
