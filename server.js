@@ -67,13 +67,34 @@ installWebAuth(app, {
   getUser,
 });
 app.use(express.static("public", { index: false }));
-for (const [url, path] of Object.entries({
-  "icons.js": "lucide/dist/umd/lucide.min.js",
-  "sans.woff2":
-    "@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2",
-  "italic.woff2": "@fontsource/fraunces/files/fraunces-latin-500-italic.woff2",
-}))
-  app.get("/" + url, (_, res) => res.sendFile(path, { root: "node_modules" }));
+// Static literal paths let Vercel include these runtime assets in its function bundle.
+app.get("/icons.js", (_, res) =>
+  res.sendFile(
+    fileURLToPath(
+      new URL("./node_modules/lucide/dist/umd/lucide.min.js", import.meta.url),
+    ),
+  ),
+);
+app.get("/sans.woff2", (_, res) =>
+  res.sendFile(
+    fileURLToPath(
+      new URL(
+        "./node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2",
+        import.meta.url,
+      ),
+    ),
+  ),
+);
+app.get("/italic.woff2", (_, res) =>
+  res.sendFile(
+    fileURLToPath(
+      new URL(
+        "./node_modules/@fontsource/fraunces/files/fraunces-latin-500-italic.woff2",
+        import.meta.url,
+      ),
+    ),
+  ),
+);
 const derive = async (password, salt) =>
   (await promisify(scrypt)(password, salt, 64)).toString("hex");
 async function session(id, res) {

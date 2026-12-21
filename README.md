@@ -1,10 +1,10 @@
 # Twiggy Genie
 
-[Open the live demo](https://twiggy-genie-vs.onrender.com) · [Architecture](ARCHITECTURE.md) · [Data import](docs/DATA.md)
+[Open the live demo](https://twiggy-genie-pink.vercel.app) · [Architecture](ARCHITECTURE.md) · [Data import](docs/DATA.md)
 
-**Remote MCP endpoint** `https://twiggy-genie-vs.onrender.com/mcp` · Streamable HTTP with bearer authentication.
+**Remote MCP endpoint** `https://twiggy-genie-pink.vercel.app/mcp` · Streamable HTTP with bearer authentication.
 
-The free Render service may take a minute to wake. Supabase-backed sessions and orders survive a Render restart. If no database URL is configured, the local fallback on a free Render instance is ephemeral. Use test identities and fictitious addresses only.
+The Vercel demo persists sessions and orders in Supabase. The older Render demo remains available as a fallback. Use test identities and fictitious addresses only.
 
 ![Genie chat and cart](docs/genie.png)
 
@@ -34,7 +34,7 @@ Voice input uses browser speech recognition when available. Review the transcrip
 ## Google sign-in (optional)
 
 Create a **Web application** OAuth client in [Google Auth Platform](https://console.cloud.google.com/auth/clients). Add the exact authorized redirect URI
-`https://twiggy-genie-vs.onrender.com/auth/google/callback`; for local testing add
+`https://twiggy-genie-pink.vercel.app/auth/google/callback`; for local testing add
 `http://localhost:3000/auth/google/callback`. Configure the consent screen and, if the consent app is in Testing, add the accounts that will be allowed to sign in.
 
 Set `TWIGGY_PUBLIC_ORIGIN` to the matching origin (no path), and set
@@ -51,14 +51,14 @@ MCP contract never require a Google login.
 Create a fresh isolated user with a 24-hour bearer token. Use the deployed base URL below or substitute `http://localhost:3000` for local development.
 
 ```sh
-BASE=https://twiggy-genie-vs.onrender.com
+BASE=https://twiggy-genie-pink.vercel.app
 curl -sS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanuts"],"city":"Bengaluru","budget":500}'
 ```
 
 The response is `{"token":"..."}`. The other diet values are `jain`, `eggetarian` and `nonveg`. Cities include Bengaluru, Mumbai, Delhi, Hyderabad, Pune and Chennai. An optional address defaults to City centre.
 
-In MCP Inspector select **Streamable HTTP**, URL `https://twiggy-genie-vs.onrender.com/mcp`, and supply the header `Authorization: Bearer <token>`. Connect and list tools. MCP Inspector CLI 2.20.0 was tested locally with tools/list and view_cart. The official SDK client in [client.js](client.js) is exercised by both Genie and the tests.
+In MCP Inspector select **Streamable HTTP**, URL `https://twiggy-genie-pink.vercel.app/mcp`, and supply the header `Authorization: Bearer <token>`. Connect and list tools. MCP Inspector CLI 2.20.0 was tested locally with tools/list and view_cart. The official SDK client in [client.js](client.js) is exercised by both Genie and the tests.
 
 | Tool               | Example arguments                                         |
 | ------------------ | --------------------------------------------------------- |
@@ -95,7 +95,7 @@ npm run eval
 # With npm start running, check all eight MCP tools against local fixtures
 npm run verify
 # Repeat against the public simulator with fresh guest accounts
-npm run verify -- https://twiggy-genie-vs.onrender.com
+npm run verify -- https://twiggy-genie-pink.vercel.app
 # With npm start running and Chromium installed
 CHROMIUM=/usr/bin/chromium npm run smoke
 ```
