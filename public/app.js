@@ -6,8 +6,7 @@ const esc = (v) =>
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll('"', "&quot;");
-let token = localStorage.twiggy,
-  profile,
+let profile,
   voice = false,
   busy = false,
   events,
@@ -15,24 +14,17 @@ let token = localStorage.twiggy,
   config,
   currentCart = "";
 const conversation = crypto.getRandomValues(new Uint32Array(4)).join("-");
-const defaults = {
-  diet: "veg",
-  city: "Bengaluru",
-  address: "City centre",
-  budget: 500,
-  allergens: [],
-};
 async function api(path, data, method = data ? "POST" : "GET", signal) {
   const r = await fetch("/api/" + path, {
     method,
     headers: {
-      authorization: "Bearer " + token,
       "X-Genie-Conversation": conversation,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(data),
     signal,
   });
+  if (r.status === 401) location.replace("/login");
   if (!r.ok) throw Error((await r.json()).error);
   return ["chat", "events"].includes(path) ? r : await r.json();
 }
@@ -226,10 +218,8 @@ async function ask(message) {
     scrollEnd();
   }
 }
-function settings(mode = "profile") {
-  const p = profile,
-    auth = mode !== "profile";
-  const field = (label, key, value = "", type = "text") =>
+function settings() {
+  const field = (label, key, value, type = "text") =>
     "<label>" +
     label +
     '<input type="' +
@@ -238,8 +228,8 @@ function settings(mode = "profile") {
     key +
     '" value="' +
     esc(value) +
-    '" ' +
-    (key === "allergens" ? "" : "required") +
+    '"' +
+    (key === "allergens" ? "" : " required") +
     "></label>";
   const select = (label, key, values) =>
     "<label>" +
@@ -251,7 +241,7 @@ function settings(mode = "profile") {
       .map(
         (v) =>
           "<option " +
-          (v === p[key] ? "selected" : "") +
+          (v === profile[key] ? "selected" : "") +
           ">" +
           esc(v) +
           "</option>",
@@ -259,61 +249,39 @@ function settings(mode = "profile") {
       .join("") +
     "</select></label>";
   dialog(
-    "<h2>" +
-      { profile: "Your preferences", login: "Log in", signup: "Sign up" }[
-        mode
-      ] +
-      '</h2><form id="settings">' +
-      (auth
-        ? field("Email", "email", "", "email") +
-          field("Password (8+ characters)", "password", "", "password")
-        : "") +
-      (mode === "login"
-        ? ""
-        : select("City", "city", config.cities) +
-          field("Address", "address", p.address) +
-          select("Diet", "diet", ["veg", "nonveg", "jain", "eggetarian"]) +
-          field(
-            "Allergens, comma separated",
-            "allergens",
-            p.allergens.join(", "),
-          ) +
-          field("Budget in ₹", "budget", p.budget, "number")) +
-      '<p id="error"></p><button class="primary">' +
-      (auth ? "Continue" : "Save and reset cart") +
-      "</button></form>" +
-      (p.email
-        ? "<p>" + esc(p.email) + '</p><button id="logout">Log out</button>'
-        : '<div class="row"><button id="login">Log in</button><button id="signup">Sign up</button></div>'),
+    '<h2>Your preferences</h2><form id="settings">' +
+      select("City", "city", config.cities) +
+      field("Address", "address", profile.address) +
+      select("Diet", "diet", ["veg", "nonveg", "jain", "eggetarian"]) +
+      field(
+        "Allergens, comma separated",
+        "allergens",
+        profile.allergens.join(", "),
+      ) +
+      field("Budget in ₹", "budget", profile.budget, "number") +
+      '<p id="error" role="alert"></p><button class="primary">Save and reset cart</button></form>' +
+      (profile.email
+        ? "<p>" + esc(profile.email) + "</p>"
+        : '<p><a href="/login?switch=1">Log in</a> · <a href="/signup?switch=1">Sign up</a></p>') +
+      '<button id="logout">Log out</button>',
   );
-  for (const key of ["login", "signup"])
-    if ($(key)) $(key).onclick = () => settings(key);
-  if ($("logout"))
-    $("logout").onclick = async () => {
-      await api("logout", {});
-      delete localStorage.twiggy;
-      location.reload();
-    };
+  $("logout").onclick = async () => {
+    await api("logout", {});
+    location.replace("/login");
+  };
   $("settings").onsubmit = async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target));
-    if (data.city) {
-      data.budget = Number(data.budget);
-      data.allergens = data.allergens
-        .split(",")
-        .map((a) => a.trim())
-        .filter(Boolean);
-    }
+    data.budget = Number(data.budget);
+    data.allergens = data.allergens
+      .split(",")
+      .map((a) => a.trim())
+      .filter(Boolean);
     try {
-      if (auth) {
-        localStorage.twiggy = (await api(mode, data)).token;
-        location.reload();
-      } else {
-        state(await api("profile", data, "PUT"));
-        $("modal").close();
-        reset();
-        await refresh();
-      }
+      state(await api("profile", data, "PUT"));
+      $("modal").close();
+      reset();
+      await refresh();
     } catch (e) {
       $("error").textContent = e.message;
     }
@@ -490,7 +458,6 @@ async function watch() {
 async function start() {
   icons();
   config = await api("config");
-  defaults.city = config.cities[0];
   const hour = Number(
     new Date().toLocaleString("en-GB", {
       hour: "2-digit",
@@ -508,21 +475,13 @@ async function start() {
           : "Dinner";
   $("meal").dataset.ask = "Suggest " + meal.toLowerCase();
   $("mealName").textContent = meal + " picks";
-  if (token)
-    try {
-      profile = await api("profile");
-    } catch (e) {
-      if (e.message !== "Sign in required") throw e;
-    }
-  if (!profile) {
-    token = localStorage.twiggy = (await api("eval/token", defaults)).token;
-    profile = defaults;
-  }
+  profile = await api("profile");
   state(profile);
   await refresh();
   events = new AbortController();
   watch();
-  if (/^#group=[a-f0-9]{64}$/.test(location.hash))
-    await join(location.hash.slice(7));
+  const group = location.hash || sessionStorage.getItem("twiggyGroup") || "";
+  sessionStorage.removeItem("twiggyGroup");
+  if (/^#group=[a-f0-9]{64}$/.test(group)) await join(group.slice(7));
 }
 start().catch((e) => bubble(e.message));

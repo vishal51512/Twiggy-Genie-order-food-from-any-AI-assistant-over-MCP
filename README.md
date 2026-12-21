@@ -21,7 +21,7 @@ npm ci
 npm start
 ```
 
-Open [Genie](http://localhost:3000). The first visit creates a vegetarian guest account in Bengaluru with a ₹500 limit. Use the profile icon for signup and login. Editing the profile clears the cart and any pending confirmation.
+Open [Genie](http://localhost:3000). New visitors land on the separate login page, with links to sign up or explicitly continue as a guest. After login, the browser uses an HttpOnly session cookie; logging out revokes it. Editing the profile clears the cart and any pending confirmation.
 
 1. Try “Order paneer tikka” and then “Swap the paneer for something less spicy”.
 2. Check the preview and say “yes”. Watch status updates in chat or open Orders.
@@ -30,6 +30,21 @@ Open [Genie](http://localhost:3000). The first visit creates a vegetarian guest 
 5. Select **Start group order** in a populated cart. Create a link and open it in a separate browser session. A guest can add dishes for 30 minutes. The host can stop sharing at any time. Each addition invalidates the previous confirmation.
 
 Voice input uses browser speech recognition when available. Review the transcript before sending. Toggle spoken responses with the speaker icon. Speech processing may involve your browser's provider. Limited Hinglish examples include “ek teekha biryani”, “do teekhe biryani 500 rupaye ke andar, peanuts nahi” and “haan”.
+
+## Google sign-in (optional)
+
+Create a **Web application** OAuth client in [Google Auth Platform](https://console.cloud.google.com/auth/clients). Add the exact authorized redirect URI
+`https://twiggy-genie-vs.onrender.com/auth/google/callback`; for local testing add
+`http://localhost:3000/auth/google/callback`. Configure the consent screen and, if the consent app is in Testing, add the accounts that will be allowed to sign in.
+
+Set `TWIGGY_PUBLIC_ORIGIN` to the matching origin (no path), and set
+`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the server environment. Keep the
+secret out of Git and browser code. Render's `RENDER_EXTERNAL_URL` is used if
+the public origin is not set. The Google button stays hidden until configured.
+The server verifies Google ID tokens and keeps the browser session in its own
+database. A Google login will not silently take over an existing password account
+with the same email. The published test-token endpoint and bearer-authenticated
+MCP contract never require a Google login.
 
 ## Connect an MCP client
 
@@ -45,16 +60,16 @@ The response is `{"token":"..."}`. The other diet values are `jain`, `eggetarian
 
 In MCP Inspector select **Streamable HTTP**, URL `https://twiggy-genie-vs.onrender.com/mcp`, and supply the header `Authorization: Bearer <token>`. Connect and list tools. MCP Inspector CLI 2.20.0 was tested locally with tools/list and view_cart. The official SDK client in [client.js](client.js) is exercised by both Genie and the tests.
 
-| Tool | Example arguments |
-| --- | --- |
+| Tool               | Example arguments                                         |
+| ------------------ | --------------------------------------------------------- |
 | search_restaurants | `{"veg":true,"max_price":299,"max_eta":30,"min_spice":3}` |
-| get_menu | `{"restaurant_id":"r1"}` |
-| add_to_cart | `{"dish_id":"r1d1","quantity":1}` |
-| view_cart | `{}` |
-| preview_order | `{}` |
-| place_order | `{"confirmation_id":"<from preview_order>"}` |
-| track_order | `{"order_id":"<from place_order>"}` |
-| cancel_order | `{"order_id":"<from place_order>"}` |
+| get_menu           | `{"restaurant_id":"r1"}`                                  |
+| add_to_cart        | `{"dish_id":"r1d1","quantity":1}`                         |
+| view_cart          | `{}`                                                      |
+| preview_order      | `{}`                                                      |
+| place_order        | `{"confirmation_id":"<from preview_order>"}`              |
+| track_order        | `{"order_id":"<from place_order>"}`                       |
+| cancel_order       | `{"order_id":"<from place_order>"}`                       |
 
 Show the preview to the buyer and wait for explicit consent before calling place_order. Above ₹2,000, the first call requests another approval. Ask again, then repeat with the same id and `second_confirmation: true`. If a confirmation expires or the cart changes, preview again.
 
@@ -87,13 +102,13 @@ CHROMIUM=/usr/bin/chromium npm run smoke
 
 Seventeen tests cover real client negotiation and schemas, auth, isolation, diet, allergies, closed restaurants, stale and replayed confirmations, price limits, double approval, cancellation and the simulator. The Chromium smoke test captures two viewport sizes and checks mobile checkout, live status and a second browser adding to a group cart.
 
-| Docker build, synthetic suite | Result |
-| --- | ---: |
-| Tasks passed | 40/40 |
-| Tasks with detected constraint violations | 0 |
-| Mean MCP calls per task | 3.425 |
-| Mean latency per task | 16 ms |
-| Model API cost | $0 |
+| Docker build, synthetic suite             | Result |
+| ----------------------------------------- | -----: |
+| Tasks passed                              |  40/40 |
+| Tasks with detected constraint violations |      0 |
+| Mean MCP calls per task                   |  3.425 |
+| Mean latency per task                     |  16 ms |
+| Model API cost                            |     $0 |
 
 The Docker build runs the tests and synthetic evaluations in an isolated stage. A failed case stops the build. The harness starts an isolated in-memory service, creates one account per case and sends all turns through chat and HTTP MCP. Timing excludes setup, account creation, final verification and the cosmetic streaming delay. It includes all turns in a task. Cost excludes compute and hosting. The checks cover the assertions encoded for each case, not every possible natural-language interpretation.
 

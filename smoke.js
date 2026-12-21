@@ -11,6 +11,7 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("http://localhost:3000");
+  await page.getByRole("button", { name: "Try as a guest" }).click();
   await page.locator("#tags span").first().waitFor();
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: "/tmp/d.png" });
@@ -33,6 +34,7 @@ try {
   const friend = await browser.newPage();
   friend.on("pageerror", (e) => errors.push(e.message));
   await friend.goto(link);
+  await friend.getByRole("button", { name: "Try as a guest" }).click();
   await friend.locator("[data-group]").first().click();
   await friend.getByText("Added ✓").waitFor();
   await page.locator("#closeBtn").click();

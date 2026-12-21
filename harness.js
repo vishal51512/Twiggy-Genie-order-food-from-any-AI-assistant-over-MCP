@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 
-export async function harness(port) {
+export async function harness(port, env = {}) {
   const server = spawn(process.execPath, ["server.js"], {
-    env: { ...process.env, PORT: port, DB: ":memory:", FAST: "1" },
+    env: { ...process.env, PORT: port, DB: ":memory:", FAST: "1", ...env },
     stdio: ["ignore", "pipe", "inherit"],
   });
   process.on("exit", () => server.kill());

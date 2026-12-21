@@ -1,3 +1,11 @@
+import { fileURLToPath } from "node:url";
+import {
+  allowBrowserWrite,
+  browserToken,
+  createBrowserSession,
+  installWebAuth,
+  revokeBrowser,
+} from "./web-auth.js";
 import { rateLimit } from "express-rate-limit";
 import { cities, source } from "./catalogue.js";
 import express from "express";
@@ -32,7 +40,28 @@ app.use((req, res, next) => {
   });
   next();
 });
-app.use(express.json({ limit: "12kb" }), express.static("public"));
+app.use(express.json({ limit: "12kb" }));
+const getUser = (token) =>
+  token
+    ? db
+        .prepare(
+          "SELECT users.* FROM users JOIN sessions ON user=id WHERE token=? AND expires>?",
+        )
+        .get(digest(token), Date.now())
+    : undefined;
+const webDefaults = {
+  city: cities[0],
+  diet: "veg",
+  address: "City centre",
+  budget: 500,
+  allergens: [],
+};
+installWebAuth(app, {
+  defaults: webDefaults,
+  page: (name) => fileURLToPath(new URL("./public/" + name, import.meta.url)),
+  getUser,
+});
+app.use(express.static("public", { index: false }));
 for (const [url, path] of Object.entries({
   "icons.js": "lucide/dist/umd/lucide.min.js",
   "sans.woff2":
@@ -55,7 +84,7 @@ app.get("/api/config", (_, res) =>
   res.json({ cities, source, model: !!process.env.GENIE_API_KEY }),
 );
 app.use(
-  ["/api/signup", "/api/login"],
+  ["/api/signup", "/api/login", "/api/web/signup", "/api/web/login"],
   rateLimit({
     windowMs: 60000,
     limit: 30,
@@ -74,45 +103,81 @@ app.use(
     message: { error: "Please wait before creating more guest accounts." },
   }),
 );
-app.post(["/api/eval/token", "/api/signup", "/api/login"], async (req, res) => {
-  let id = secret(),
-    email = null,
-    password = null;
-  if (req.path != "/api/eval/token") {
-    const credentials = z
-      .object({
-        email: z.email().max(250),
-        password: z.string().min(8).max(100),
-      })
-      .parse(req.body);
-    email = credentials.email.toLowerCase();
-    const existing = db.prepare("SELECT * FROM users WHERE email=?").get(email);
-    password = await derive(credentials.password, existing?.id || id);
-    if (req.path === "/api/login") {
-      check(
-        existing &&
-          timingSafeEqual(
-            Buffer.from(existing.password),
-            Buffer.from(password),
-          ),
-        "Invalid login",
-      );
-      return session(existing.id, res);
+app.use(["/api/web/signup", "/api/web/login"], allowBrowserWrite);
+app.post(
+  [
+    "/api/eval/token",
+    "/api/signup",
+    "/api/login",
+    "/api/web/signup",
+    "/api/web/login",
+  ],
+  async (req, res) => {
+    const web = req.path.startsWith("/api/web/");
+    const issue = (id) => {
+      if (!web) return session(id, res);
+      createBrowserSession(req, res, id);
+      return res.json({});
+    };
+    let id = secret(),
+      email = null,
+      password = null;
+    if (req.path != "/api/eval/token") {
+      const credentials = z
+        .object({
+          email: z.email().max(250),
+          password: z.string().min(8).max(100),
+        })
+        .parse(req.body);
+      email = credentials.email.toLowerCase();
+      const existing = db
+        .prepare("SELECT * FROM users WHERE email=?")
+        .get(email);
+      password = await derive(credentials.password, existing?.id || id);
+      if (req.path.endsWith("/login")) {
+        check(
+          existing?.password &&
+            timingSafeEqual(
+              Buffer.from(existing.password),
+              Buffer.from(password),
+            ),
+          "Invalid login",
+        );
+        return issue(existing.id);
+      }
+      check(!existing, "Account already exists");
     }
-    check(!existing, "Account already exists");
-  }
-  db.prepare(
-    "INSERT INTO users(id,email,password,profile) VALUES(?,?,?,?)",
-  ).run(id, email, password, JSON.stringify(profile.parse(req.body)));
-  session(id, res);
-});
+    db.prepare(
+      "INSERT INTO users(id,email,password,profile) VALUES(?,?,?,?)",
+    ).run(
+      id,
+      email,
+      password,
+      JSON.stringify(
+        profile.parse(web ? { ...webDefaults, ...req.body } : req.body),
+      ),
+    );
+    return issue(id);
+  },
+);
 app.use((req, res, next) => {
-  req.token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1];
-  req.user = db
-    .prepare(
-      "SELECT users.* FROM users JOIN sessions ON user=id WHERE token=? AND expires>?",
-    )
-    .get(digest(req.token || ""), Date.now());
+  const bearer = req.headers.authorization?.match(
+    /^Bearer ([a-f0-9]{64})$/i,
+  )?.[1];
+  // External MCP clients still require the documented bearer token.
+  req.token = bearer || (/^\/mcp\/?$/i.test(req.path) ? "" : browserToken(req));
+  req.user = getUser(req.token);
+  if (
+    !bearer &&
+    req.token &&
+    !["GET", "HEAD", "OPTIONS"].includes(req.method)
+  ) {
+    let allowed = false;
+    allowBrowserWrite(req, res, () => {
+      allowed = true;
+    });
+    if (!allowed) return;
+  }
   if (!req.user)
     return res
       .status(401)
@@ -178,6 +243,7 @@ app.put("/api/profile", (req, res) => {
 });
 app.post("/api/logout", (req, res) => {
   db.prepare("DELETE FROM sessions WHERE token=?").run(digest(req.token));
+  if (browserToken(req) === req.token) revokeBrowser(req, res);
   states.delete(req.user.id);
   res.json({});
 });
