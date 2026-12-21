@@ -34,9 +34,9 @@ function constraints(t) {
     );
   const eta = t.match(/(\d+)\s*min/);
   if (eta) f.max_eta = +eta[1];
-  if (/less spicy|mild|not spicy|kam teekha|milder/.test(t)) f.max_spice = 1;
+  if (/less spicy|mild|not spicy|milder/.test(t)) f.max_spice = 1;
   else if (/no spice|non.spicy|zero spice/.test(t)) f.max_spice = 0;
-  else if (/spicy|\bhot\b|teekha|tikha|teekhi/.test(t)) f.min_spice = 3;
+  else if (/spicy|\bhot\b/.test(t)) f.min_spice = 3;
   if (/jain/.test(t)) f.diet = "jain";
   else if (/eggetarian/.test(t)) f.diet = "eggetarian";
   else if (
@@ -99,11 +99,22 @@ function selection(d) {
 const clarification = "What would you like to eat — biryani, pizza or a salad?";
 const noMatch =
   "I couldn’t find a match within those limits. Which other dish would you like?";
-const over = "That would exceed your budget. Would you like a cheaper option?";
+const over =
+  "That would exceed your budget. Which lower-priced dish would you like?";
 export async function chat(message, s, call, emit, p) {
   let t = message
     .toLowerCase()
     .replace(/([0-9]),(?=[0-9]{3})/g, "$1")
+    .replace(/\b(?:teekh|tikh)[aei]\b/g, "spicy")
+    .replace(/\bkam spicy\b/g, "mild")
+    .replace(/\b(?:bina|bagair) (\w+)(?: ke)?\b/g, "without $1")
+    .replace(
+      /\b(peanuts?|milk|dairy|eggs?|chicken|meat|gluten|nuts?) (?:nahi|mat dalna)\b/g,
+      "no $1",
+    )
+    .replace(/\b(sasta|sasti|saste)\b/g, "cheapest")
+    .replace(/\b(jaldi|fatafat)\b/g, "quick")
+    .replace(/\b(\d+) (?:rupaye|rupees|rs) ke andar\b/g, "within ₹$1")
     .replaceAll("biriyani", "biryani")
     .replaceAll("biryaniyan", "biryani")
     .trim()
@@ -233,7 +244,7 @@ export async function chat(message, s, call, emit, p) {
   }
   if (/usual|reorder|same as last/.test(t)) {
     if (cart.items.length)
-      return "Would you like to clear your cart before reordering?";
+      return "Your cart already has items. Say “clear cart” before requesting your usual.";
     let o;
     try {
       o = await call("track_order", { skip_cancelled: true });
@@ -323,7 +334,7 @@ export async function chat(message, s, call, emit, p) {
     !words.length &&
     !restaurantName &&
     !swap &&
-    !/spicy|teekha|tikha|teekhi|surprise|quick|mild|something under|cheapest|fastest|breakfast|lunch|dinner|snack|menu/.test(
+    !/spicy|surprise|quick|mild|something under|cheapest|fastest|breakfast|lunch|dinner|snack|menu/.test(
       t,
     )
   ) {

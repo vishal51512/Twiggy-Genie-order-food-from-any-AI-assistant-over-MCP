@@ -29,7 +29,7 @@ Open [Genie](http://localhost:3000). The first visit creates a vegetarian guest 
 4. Try “Show me pizza under ₹250” and then “the second one”. Asking to browse leaves the cart unchanged. Meal suggestions change with the time in India.
 5. Select **Start group order** in a populated cart. Create a link and open it in a separate browser session. A guest can add dishes for 30 minutes. The host can stop sharing at any time. Each addition invalidates the previous confirmation.
 
-Voice input uses browser speech recognition when available. Review the transcript before sending. Toggle spoken responses with the speaker icon. Speech processing may involve your browser's provider. Limited Hinglish examples include “ek teekha biryani” and “haan”.
+Voice input uses browser speech recognition when available. Review the transcript before sending. Toggle spoken responses with the speaker icon. Speech processing may involve your browser's provider. Limited Hinglish examples include “ek teekha biryani”, “do teekhe biryani 500 rupaye ke andar, peanuts nahi” and “haan”.
 
 ## Connect an MCP client
 
@@ -85,7 +85,7 @@ npm run verify -- https://twiggy-genie-vs.onrender.com
 CHROMIUM=/usr/bin/chromium npm run smoke
 ```
 
-Sixteen tests cover real client negotiation and schemas, auth, isolation, diet, allergies, closed restaurants, stale and replayed confirmations, price limits, double approval, cancellation and the simulator. The Chromium smoke test captures two viewport sizes and checks mobile checkout, live status and a second browser adding to a group cart.
+Seventeen tests cover real client negotiation and schemas, auth, isolation, diet, allergies, closed restaurants, stale and replayed confirmations, price limits, double approval, cancellation and the simulator. The Chromium smoke test captures two viewport sizes and checks mobile checkout, live status and a second browser adding to a group cart.
 
 | Docker build, synthetic suite | Result |
 | --- | ---: |

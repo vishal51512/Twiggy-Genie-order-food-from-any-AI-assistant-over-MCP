@@ -317,3 +317,22 @@ test("clarification retains the intended edit and restaurant selection", async (
   const edited = (await chat("coffee")).find((e) => e.preview).preview;
   assert.equal(edited.items.find((d) => d.name.includes("Coffee")).quantity, 2);
 });
+test("Hinglish quantities, spice, budget and exclusions survive normalization", async (t) => {
+  const h = await harness(3149);
+  t.after(h.stop);
+  const token = await h.token({ diet: "nonveg" });
+  const chat = (message) => h.post("chat", { message }, token);
+  const result = await chat(
+    "do teekhe biryani 500 rupaye ke andar, peanuts nahi, chicken nahi",
+  );
+  const cart = result.find((e) => e.preview).preview;
+  assert.ok(
+    cart.total <= 500 &&
+      cart.items[0].veg &&
+      cart.items[0].spice === 3 &&
+      cart.items[0].quantity === 2,
+  );
+  assert.ok(!cart.items[0].allergens.includes("peanut"));
+  await chat("clear cart");
+  assert.ok(!(await chat("do teekhe dosa under ₹250")).some((e) => e.preview));
+});
