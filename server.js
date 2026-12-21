@@ -242,7 +242,7 @@ app.post("/api/chat", async (req, res) => {
   });
   let client;
   const emit = (data) => res.write(JSON.stringify(data) + "\n");
-  const sessionId = digest(req.token);
+  const sessionId = digest(req.token + (req.get("X-Genie-Conversation") || ""));
   const previous = states.get(id);
   const state =
     previous?.sessionId === sessionId && previous.active > Date.now() - 1800000

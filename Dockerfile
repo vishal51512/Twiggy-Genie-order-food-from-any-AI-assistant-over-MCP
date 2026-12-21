@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim
+FROM node:24-bookworm-slim AS app
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package*.json ./
@@ -7,6 +7,13 @@ RUN --mount=type=secret,id=proxy_ca if [ -f /run/secrets/proxy_ca ]; then export
 COPY public ./public
 COPY planner.js allergens.js server.js commerce.js catalogue.js fixtures.js agent.js client.js ./
 RUN chmod -R a+rX /app
+# Gate the runtime image on a disposable, in-memory integration suite.
+FROM app AS tested
+COPY harness.js safety.test.js import.test.js scenarios.js eval.js ./
+RUN node --test && node eval.js && touch /app/verified
+
+FROM app
+COPY --from=tested /app/verified /app/verified
 ENV DB=/data/twiggy.db PORT=3000
 USER node
 EXPOSE 3000

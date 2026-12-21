@@ -101,14 +101,15 @@ const noMatch =
   "I couldn’t find a match within those limits. Which other dish would you like?";
 const over = "That would exceed your budget. Would you like a cheaper option?";
 export async function chat(message, s, call, emit, p) {
-  const t = message
+  let t = message
     .toLowerCase()
     .replace(/([0-9]),(?=[0-9]{3})/g, "$1")
     .replaceAll("biriyani", "biryani")
     .replaceAll("biryaniyan", "biryani")
     .trim()
     .replace(/[.!?]+$/, "");
-  const { pending, options } = s;
+  const { pending, options, editRequest } = s;
+  s.editRequest = null;
   s.pending = null;
   s.options = null;
   if (
@@ -174,6 +175,15 @@ export async function chat(message, s, call, emit, p) {
     )
   )
     return review();
+  if (/\b(?:do not|don.t|never) (?:order|buy|place|add)\b/.test(t))
+    return "I haven’t changed your cart or placed anything.";
+  if (
+    editRequest &&
+    keywords(t).length &&
+    !/swap|replace|instead|remove|delete|add|order|make it/.test(t)
+  ) {
+    t = editRequest + " " + t;
+  }
   if (/vegan|keto|halal|kosher/.test(t))
     return "I can’t verify that dietary requirement from this menu. Nothing was added.";
   let cart = await call("view_cart");
@@ -260,7 +270,12 @@ export async function chat(message, s, call, emit, p) {
       s.waiting = false;
       return "Your cart is empty.";
     }
-    if (matches.length !== 1) return "Which dish in your cart should I change?";
+    if (matches.length !== 1) {
+      if (matches.length > 1 && (edit || remove)) s.editRequest = t;
+      return matches.length === 0
+        ? "I couldn’t find that item. Which cart item do you mean?"
+        : "Which dish in your cart should I change?";
+    }
     old = matches[0];
     if (remove || edit) {
       const q = remove
@@ -284,15 +299,21 @@ export async function chat(message, s, call, emit, p) {
       t,
     ) && !swap;
   const phrase = swap ? t.split(/ for | with /).at(-1) : t;
-  const parts = phrase
+  const restaurantName = phrase
+    .match(
+      /\bfrom ([a-z &’'\-]+?)(?: under| within| in | with | for |,|$)/,
+    )?.[1]
+    ?.trim();
+  const food = restaurantName
+    ? phrase.replace("from " + restaurantName, "")
+    : phrase;
+  const parts = food
     .split(/\s+(?:and|plus|aur)\s+/)
     .filter((part) => keywords(part).length);
-  const requests = (parts.length > 1 && !swap ? parts : [phrase]).map(
-    (part) => ({
-      words: keywords(part),
-      quantity: old?.quantity ?? quantity(part) ?? 1,
-    }),
-  );
+  const requests = (parts.length > 1 && !swap ? parts : [food]).map((part) => ({
+    words: keywords(part),
+    quantity: old?.quantity ?? quantity(part) ?? 1,
+  }));
   if (requests.some((r) => r.quantity < 1 || r.quantity > 99))
     return "How many servings would you like, from 1 to 99?";
   let words = requests[0].words;
@@ -300,6 +321,7 @@ export async function chat(message, s, call, emit, p) {
     words.push("paneer");
   if (
     !words.length &&
+    !restaurantName &&
     !swap &&
     !/spicy|teekha|tikha|teekhi|surprise|quick|mild|something under|cheapest|fastest|breakfast|lunch|dinner|snack|menu/.test(
       t,
@@ -321,13 +343,25 @@ export async function chat(message, s, call, emit, p) {
       ...f,
       sort_by,
       max_price: Math.max(0, Math.floor(remaining / quantity)),
-      ...(words.length ? { query: words.join(" ") } : {}),
+      ...(words.length || restaurantName
+        ? {
+            query: [...words, restaurantName]
+              .filter(Boolean)
+              .join(" ")
+              .replaceAll("’", "'"),
+          }
+        : {}),
     };
     const results = rid
       ? [await call("get_menu", { ...filter, restaurant_id: rid })]
       : (await call("search_restaurants", filter)).restaurants;
     const choices = results
-      .filter((r) => r.open)
+      .filter(
+        (r) =>
+          r.open &&
+          (!restaurantName ||
+            r.name.toLowerCase().includes(restaurantName.replaceAll("’", "'"))),
+      )
       .flatMap((r) =>
         r.dishes
           .filter((d) =>

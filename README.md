@@ -1,8 +1,16 @@
 # Twiggy Genie
 
+[Open the live demo](https://twiggy-genie-vs.onrender.com) · [Architecture](ARCHITECTURE.md) · [Data import](docs/DATA.md)
+
+**Remote MCP endpoint** `https://twiggy-genie-vs.onrender.com/mcp` · Streamable HTTP with bearer authentication.
+
+The free Render service may take a minute to wake and can lose its SQLite database after a restart or deployment. Use test identities and fictitious addresses only.
+
+![Genie chat and cart](docs/genie.png)
+
 A food-ordering simulator with an authenticated Streamable HTTP MCP server, a web chat client and a SQLite commerce service. No payments, live delivery or model key required.
 
-**Data status** · The challenge files were unavailable in the checkout. [catalogue.js](catalogue.js) generates **synthetic** menus for 120 restaurants in six cities with 3,000 dish variants. The 40 scenarios in [eval.js](eval.js) are locally authored. Official catalogue import and evaluation against the organizer's intents remain outstanding. Never rely on these fixtures for real dietary advice.
+**Data status** · The challenge files were unavailable in the checkout. [fixtures.js](fixtures.js) generates **synthetic** menus for 120 restaurants in six cities with 3,000 dish variants. The 40 scenarios in [scenarios.js](scenarios.js) are locally authored. Official catalogue import and evaluation against the organizer's intents remain outstanding. Never rely on these fixtures for real dietary advice.
 
 ## Run locally
 
@@ -17,23 +25,25 @@ Open [Genie](http://localhost:3000). The first visit creates a vegetarian guest 
 
 1. Try “Order paneer tikka” and then “Swap the paneer for something less spicy”.
 2. Check the preview and say “yes”. Watch status updates in chat or open Orders.
-3. Try “my usual” with an empty cart to repeat the latest uncancelled order if it is also the most recent order.
+3. Try “my usual” with an empty cart to repeat the latest uncancelled order.
+4. Try “Show me pizza under ₹250” and then “the second one”. Asking to browse leaves the cart unchanged. Meal suggestions change with the time in India.
+5. Select **Start group order** in a populated cart. Create a link and open it in a separate browser session. A guest can add dishes for 30 minutes. The host can stop sharing at any time. Each addition invalidates the previous confirmation.
 
 Voice input uses browser speech recognition when available. Review the transcript before sending. Toggle spoken responses with the speaker icon. Speech processing may involve your browser's provider. Limited Hinglish examples include “ek teekha biryani” and “haan”.
 
 ## Connect an MCP client
 
-Create a fresh isolated user with a 24-hour bearer token. Replace the base URL with your HTTPS deployment for remote use.
+Create a fresh isolated user with a 24-hour bearer token. Use the deployed base URL below or substitute `http://localhost:3000` for local development.
 
 ```sh
-BASE=http://localhost:3000
+BASE=https://twiggy-genie-vs.onrender.com
 curl -sS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanuts"],"city":"Bengaluru","budget":500}'
 ```
 
 The response is `{"token":"..."}`. The other diet values are `jain`, `eggetarian` and `nonveg`. Cities include Bengaluru, Mumbai, Delhi, Hyderabad, Pune and Chennai. An optional address defaults to City centre.
 
-In MCP Inspector select **Streamable HTTP**, URL `http://localhost:3000/mcp`, and supply the header `Authorization: Bearer <token>`. Connect and list tools. The official SDK client in [client.js](client.js) is exercised by both Genie and the tests.
+In MCP Inspector select **Streamable HTTP**, URL `https://twiggy-genie-vs.onrender.com/mcp`, and supply the header `Authorization: Bearer <token>`. Connect and list tools. MCP Inspector CLI 2.20.0 was tested locally with tools/list and view_cart. The official SDK client in [client.js](client.js) is exercised by both Genie and the tests.
 
 | Tool | Example arguments |
 | --- | --- |
@@ -48,7 +58,13 @@ In MCP Inspector select **Streamable HTTP**, URL `http://localhost:3000/mcp`, an
 
 Show the preview to the buyer and wait for explicit consent before calling place_order. Above ₹2,000, the first call requests another approval. Ask again, then repeat with the same id and `second_confirmation: true`. If a confirmation expires or the cart changes, preview again.
 
-Search returns up to five matching dishes per open restaurant. Use get_menu for the complete safe selection. Optional filters include query, cuisine, diet, exclude_allergens, min_rating and max_spice. Prices are rupees, ETA is in minutes and spice is 0–3. Cart updates support `mode: "set"`, quantity zero for removal and `replace_id` for atomic swaps. One restaurant per cart.
+Search returns up to five matching dishes per open restaurant. Use get_menu for the complete safe selection. Optional filters include query, cuisine, diet, exclude_allergens, min_rating and max_spice. Prices are rupees, ETA is in minutes and spice is 0–3. Cart updates support `mode: "set"`, quantity zero for removal and `replace_id` for atomic swaps. Use `additional` for atomic additions such as `{"dish_id":"r5d1","additional":[{"dish_id":"r5d5","quantity":1}]}`. One restaurant per cart.
+
+## Optional model
+
+Genie runs without credentials using a rule-based agent. To enable model-assisted lookup for unfamiliar requests, set `GENIE_API_KEY` in the server environment. Optional settings are `GENIE_MODEL` (default `gpt-4.1-mini`) and `GENIE_URL` (default OpenAI Chat Completions). Enabling this sends the current unrecognized message to the configured provider. The provider can only propose a food search. The executor retains control over checkout. The free demo uses the local parser. Provider integration tests use a mock.
+
+For priced model runs supply `INPUT_USD_PER_MILLION` and `OUTPUT_USD_PER_MILLION`. Missing token counts or rates for reported model calls produce a null cost. Never commit a provider key.
 
 ## HTTP endpoints
 
@@ -61,13 +77,17 @@ Search returns up to five matching dishes per open restaurant. Use get_menu for 
 ```sh
 npm test
 npm run eval
+# With npm start running, check all eight MCP tools against local fixtures
+npm run verify
+# Repeat against the public simulator with fresh guest accounts
+npm run verify -- https://twiggy-genie-vs.onrender.com
 # With npm start running and Chromium installed
 CHROMIUM=/usr/bin/chromium npm run smoke
 ```
 
-Seven tests cover real client negotiation and schemas, auth, isolation, diet, allergies, closed restaurants, stale and replayed confirmations, price limits, double approval, cancellation and the simulator. The Chromium smoke test captures two viewport sizes and completes mobile checkout.
+Sixteen tests cover real client negotiation and schemas, auth, isolation, diet, allergies, closed restaurants, stale and replayed confirmations, price limits, double approval, cancellation and the simulator. The Chromium smoke test captures two viewport sizes and checks mobile checkout, live status and a second browser adding to a group cart.
 
-| Local synthetic run | Result |
+| Docker build, synthetic suite | Result |
 | --- | ---: |
 | Tasks passed | 40/40 |
 | Tasks with detected constraint violations | 0 |
@@ -75,17 +95,17 @@ Seven tests cover real client negotiation and schemas, auth, isolation, diet, al
 | Mean latency per task | 16 ms |
 | Model API cost | $0 |
 
-The harness starts an isolated in-memory service, creates one account per case and sends all turns through chat and HTTP MCP. Timing excludes setup, account creation, final verification and the cosmetic streaming delay. It includes all turns in a task. Cost excludes compute and hosting. The checks cover the assertions encoded for each case, not every possible natural-language interpretation.
+The Docker build runs the tests and synthetic evaluations in an isolated stage. A failed case stops the build. The harness starts an isolated in-memory service, creates one account per case and sends all turns through chat and HTTP MCP. Timing excludes setup, account creation, final verification and the cosmetic streaming delay. It includes all turns in a task. Cost excludes compute and hosting. The checks cover the assertions encoded for each case, not every possible natural-language interpretation.
 
 The first run passed 37/40. “Coffee” matched Filter Coffee House and selected a dosa. Genie now checks the requested food against the dish and cuisine after restaurant search. Preserving “peanut” in positive requests and normalizing “biriyani” fixed the other two failures.
 
 ## Deployment
 
-Use a single Node 24 service, TLS termination, a writable persistent volume and unbuffered streaming responses. PORT defaults to 3000 and DB defaults to twiggy.db. The included Render Blueprint requests a paid service with persistent storage. Review costs before provisioning.
+Use a single Node 24 service, TLS termination, a writable persistent volume and unbuffered streaming responses. PORT defaults to 3000 and DB defaults to twiggy.db. The included Render Blueprint specifies a free demo with ephemeral storage. Use the Docker volume below for local persistence.
 
 ```sh
 docker build -t twiggy-genie .
 docker run --rm -p 3000:3000 -v twiggy-data:/data twiggy-genie
 ```
 
-The simulator is intended for demos. Before exposing it at scale add abuse controls for guest creation, request throttling, token rotation, database backups and monitoring. See [ARCHITECTURE.md](ARCHITECTURE.md) for the trust boundaries and limitations.
+The simulator is intended for demos. Login and guest provisioning have IP rate limits. Before production use add broader abuse protection, token rotation, backups and monitoring. See [ARCHITECTURE.md](ARCHITECTURE.md) for the trust boundaries and limitations.

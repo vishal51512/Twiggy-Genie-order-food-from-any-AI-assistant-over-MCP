@@ -39,14 +39,20 @@ function family(value) {
   if (key === "seafood") return ["fish", "shellfish"];
   return [groups.find((g) => g.includes(key))?.[0] ?? key];
 }
+function families(value) {
+  const normalized = value.toLowerCase().replace(/tree[ _-]+nuts?/g, "treenut");
+  return [
+    ...family(normalized),
+    ...normalized
+      .split(/[\s,;/()_-]+/)
+      .filter(Boolean)
+      .flatMap(family),
+  ];
+}
 export function conflict(declared, excluded) {
-  const blocked = new Set(
-    excluded.flatMap((x) => [
-      ...family(x),
-      ...x.split(/[,;/ ]/).flatMap(family),
-    ]),
-  );
-  return declared.some((x) => family(x).some((k) => blocked.has(k)));
+  if (!declared.length || !excluded.length) return false;
+  const blocked = new Set(excluded.flatMap(families));
+  return declared.some((x) => families(x).some((k) => blocked.has(k)));
 }
 export function safe(d, diet, allergens) {
   return (

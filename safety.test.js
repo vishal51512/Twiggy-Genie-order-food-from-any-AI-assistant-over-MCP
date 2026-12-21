@@ -181,3 +181,139 @@ test("allergy and dietary aliases block direct writes even without a search", ()
     assert.throws(() => add(id), /allergy/);
   }
 });
+test("price changes invalidate approval even without a cart edit", () => {
+  add("r1d1");
+  const { confirmation_id } = run("preview_order");
+  const dish = restaurants[0].dishes[0];
+  dish.price++;
+  try {
+    assert.throws(() => run("place_order", { confirmation_id }), /expired/);
+  } finally {
+    dish.price--;
+  }
+});
+test("conflicting multi-item changes do not partially update carts", () => {
+  assert.throws(
+    () =>
+      run("add_to_cart", {
+        dish_id: "r1d1",
+        additional: [{ dish_id: "r1d3", quantity: 1 }],
+      }),
+    /Diet/,
+  );
+  assert.deepEqual(run("view_cart").items, []);
+});
+test("a limited group link intersects preferences and closes on checkout", async (t) => {
+  const h = await harness(3144);
+  t.after(h.stop);
+  const host = await h.token({ budget: 500 }),
+    guest = await h.token({ allergens: ["dairy"], diet: "nonveg" });
+  await h.post("tools/add_to_cart", { dish_id: "r1d1" }, host);
+  const preview = await h.post("tools/preview_order", {}, host);
+  const { key } = await h.post("group/create", {}, host);
+  const menu = await h.post("group/menu", { key }, guest);
+  assert.ok(
+    menu.dishes.length > 0 &&
+      menu.dishes.every((d) => d.veg && !d.allergens.includes("milk")),
+  );
+  assert.ok(!("address" in menu));
+  for (const dish_id of ["r1d2", "r1d3", "r2d1"])
+    await assert.rejects(h.post("group/add", { key, dish_id }, guest));
+  await h.post("group/add", { key, dish_id: "r1d1" }, guest);
+  assert.equal((await h.post("tools/view_cart", {}, guest)).total, 0);
+  assert.equal((await h.post("tools/view_cart", {}, host)).total, 458);
+  await assert.rejects(h.post("group/add", { key, dish_id: "r1d1" }, guest));
+  await assert.rejects(
+    h.post(
+      "tools/place_order",
+      { confirmation_id: preview.confirmation_id },
+      host,
+    ),
+  );
+  const { confirmation_id } = await h.post("tools/preview_order", {}, host);
+  const result = await Promise.allSettled(
+    [1, 2].map(() => h.post("tools/place_order", { confirmation_id }, host)),
+  );
+  assert.equal(result.filter((r) => r.status === "fulfilled").length, 1);
+  await assert.rejects(h.post("group/menu", { key }, guest));
+});
+test("chat supports browsing, selection, repeat orders and explicit consent", async (t) => {
+  const h = await harness(3145);
+  t.after(h.stop);
+  const token = await h.token();
+  const send = (message) => h.post("chat", { message }, token);
+  const options = (await send("show me pizza under ₹250")).find(
+    (e) => e.options,
+  ).options;
+  assert.ok(options.length >= 2);
+  assert.equal((await h.post("tools/view_cart", {}, token)).total, 0);
+  const preview = (await send("the second one")).find((e) => e.preview).preview;
+  assert.equal(preview.items[0].dish_id, options[1].dish_id);
+  for (const msg of ["yes but actually wait", "yes"])
+    assert.ok(!(await send(msg)).some((e) => e.order));
+  await send("preview");
+  assert.ok((await send("yes")).some((e) => e.order));
+  const repeat = (await send("my usual")).find((e) => e.preview).preview;
+  assert.deepEqual(repeat.items, preview.items);
+  await send("clear cart");
+  const pair = (await send("dosa and coffee")).find((e) => e.preview).preview;
+  assert.equal(pair.items.length, 2);
+});
+test("order stream publishes lifecycle changes with per-user authentication", async (t) => {
+  const h = await harness(3146);
+  t.after(h.stop);
+  const token = await h.token();
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const response = await fetch(h.base + "/api/events", {
+    headers: { authorization: "Bearer " + token },
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+  });
+  assert.equal(response.status, 200);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  await h.post("tools/add_to_cart", { dish_id: "r1d1" }, token);
+  const { confirmation_id } = await h.post("tools/preview_order", {}, token);
+  const { order_id } = await h.post(
+    "tools/place_order",
+    { confirmation_id },
+    token,
+  );
+  let output = "";
+  while (!output.includes("ACCEPTED")) {
+    const { done, value } = await reader.read();
+    assert.equal(done, false);
+    output += value;
+  }
+  assert.ok(output.includes("PLACED") && output.includes(order_id));
+});
+test("a preview in another browser tab cannot authorize an unseen order", async (t) => {
+  const h = await harness(3147);
+  t.after(h.stop);
+  const token = await h.token();
+  await h.post("chat", { message: "dosa" }, token);
+  const res = await fetch(h.base + "/api/chat", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + token,
+      "content-type": "application/json",
+      "X-Genie-Conversation": "another-tab",
+    },
+    body: JSON.stringify({ message: "yes" }),
+  });
+  assert.doesNotMatch(await res.text(), /place_order/);
+  assert.equal((await h.post("tools/view_cart", {}, token)).items.length, 1);
+});
+test("clarification retains the intended edit and restaurant selection", async (t) => {
+  const h = await harness(3148);
+  t.after(h.stop);
+  const token = await h.token();
+  const chat = (message) => h.post("chat", { message }, token);
+  const pair = (await chat("dosa and coffee from Filter Coffee House")).find(
+    (e) => e.preview,
+  ).preview;
+  assert.equal(pair.restaurant, "Filter Coffee House");
+  const answer = (await chat("make it two")).map((e) => e.text || "").join("");
+  assert.equal(answer.match(/\?/g).length, 1);
+  const edited = (await chat("coffee")).find((e) => e.preview).preview;
+  assert.equal(edited.items.find((d) => d.name.includes("Coffee")).quantity, 2);
+});

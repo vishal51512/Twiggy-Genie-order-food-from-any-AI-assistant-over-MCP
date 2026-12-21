@@ -7,7 +7,8 @@
     "test": "node --test",
     "start": "node server.js",
     "eval": "node eval.js",
-    "smoke": "node smoke.js"
+    "smoke": "node smoke.js",
+    "verify": "node verify.js"
   },
   "repository": {
     "type": "git",

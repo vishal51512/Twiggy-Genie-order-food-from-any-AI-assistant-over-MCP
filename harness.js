@@ -1,12 +1,18 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+
 export async function harness(port) {
   const server = spawn(process.execPath, ["server.js"], {
     env: { ...process.env, PORT: port, DB: ":memory:", FAST: "1" },
     stdio: ["ignore", "pipe", "inherit"],
   });
   process.on("exit", () => server.kill());
-  await once(server.stdout, "data");
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.once("exit", (code) =>
+      reject(Error("Harness service exited before listening (" + code + ")")),
+    );
+    server.stdout.once("data", resolve);
+  });
   const base = "http://127.0.0.1:" + port;
   async function post(path, data, token) {
     const response = await fetch(base + "/api/" + path, {

@@ -14,6 +14,7 @@ let token = localStorage.twiggy,
   latest,
   config,
   currentCart = "";
+const conversation = crypto.getRandomValues(new Uint32Array(4)).join("-");
 const defaults = {
   diet: "veg",
   city: "Bengaluru",
@@ -26,6 +27,7 @@ async function api(path, data, method = data ? "POST" : "GET", signal) {
     method,
     headers: {
       authorization: "Bearer " + token,
+      "X-Genie-Conversation": conversation,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(data),
