@@ -406,3 +406,56 @@ test("craving recommendations enforce diet, saved allergens, and remaining budge
     /doesn’t list verified sugar/,
   );
 });
+
+test("compound cravings preserve both flavors without changing the cart", async (t) => {
+  const h = await harness(3159);
+  t.after(h.stop);
+  const token = await h.token({
+    budget: 200,
+    diet: "veg",
+    allergens: ["peanuts"],
+  });
+  const send = (message) => h.post("chat", { message }, token);
+  const txt = (e) => e.map((line) => line.text || "").join("");
+  const options = (e) => e.find((line) => line.options)?.options ?? [];
+
+  const mixed = await send("some thing like sweet and spice");
+  assert.match(txt(mixed), /separate picks, not a meal combo/);
+  assert.deepEqual(
+    options(mixed).map((dish) => dish.reason),
+    ["sweet", "spicy"],
+  );
+  assert.ok(
+    options(mixed).every(
+      (dish) =>
+        dish.price <= 200 && dish.veg && !dish.allergens.includes("peanut"),
+    ),
+  );
+
+  const ambiguous = await send("meit and sweet");
+  assert.match(txt(ambiguous), /meat and sweet, or something mild and sweet/);
+  assert.deepEqual(options(ambiguous), []);
+
+  const both = await send("creamy and fruity");
+  assert.match(txt(both), /match both parts/);
+  assert.deepEqual(
+    options(both).map((dish) => [dish.name, dish.reason]),
+    [["Mango Ice Cream", "fruit flavor + creamy"]],
+  );
+
+  const followup = await send("Can you make it more fruity?");
+  assert.equal(options(followup)[0]?.name, "Fruit Bowl");
+  assert.equal((await h.post("tools/view_cart", {}, token)).total, 0);
+
+  const onlyPartial = await send("creamy and fruity without dairy");
+  assert.match(txt(onlyPartial), /couldn’t find one dish that matches both/);
+  assert.deepEqual(
+    options(onlyPartial).map((dish) => dish.name),
+    ["Fruit Bowl"],
+  );
+
+  const low = await send("sweet and spicy under ₹20");
+  assert.match(txt(low), /within your budget or dietary limits/);
+  assert.deepEqual(options(low), []);
+  assert.equal((await h.post("tools/view_cart", {}, token)).total, 0);
+});

@@ -30,6 +30,108 @@ const kind = {
     /\b(?:light|lighter|mild|not heavy|not too sweet|less sweet|less sugary)\b/,
   crunchy: /\b(?:crunchy|crispy)\b/,
 };
+// Conjunctions carry multiple requirements. They are never a cart command.
+export function inferMixedCraving(t) {
+  if (
+    /\b(?:add|order|buy|remove|replace|swap|checkout|quantity|cart)\b/.test(t)
+  )
+    return null;
+  if (/\bmeit\b/.test(t) && sweetHint.test(t))
+    return {
+      clarify: "Did you mean meat and sweet, or something mild and sweet?",
+    };
+  if (!/\b(?:and|with|plus|aur)\b|[&+]/.test(t)) return null;
+  const sweet = sweetHint.test(t) && !/\b(?:not|nothing|no) sweet\b/.test(t);
+  const spicy =
+    /\b(?:spicy|spice|hot)\b/.test(t) &&
+    !/\b(?:no|not|less|non[ -]?|without)[ -]?(?:spicy|spice|hot)\b/.test(t);
+  const meat = /\bmeat\b/.test(t) && !/\b(?:no|without|avoid) meat\b/.test(t);
+  if (sweet && spicy) return { labels: ["sweet", "spicy"] };
+  if (sweet && meat) return { labels: ["sweet", "meat"] };
+  const styles = Object.keys(kind).filter(
+    (key) =>
+      ["fruity", "creamy", "traditional", "chocolate", "crunchy"].includes(
+        key,
+      ) &&
+      kind[key].test(t) &&
+      !new RegExp("\\b(?:not|no|without|avoid) " + key + "\\b").test(t),
+  );
+  if (styles.length > 1)
+    return { labels: styles, desserts: sweet || styles.includes("fruity") };
+  return null;
+}
+
+const fruitFlavor =
+  /\b(?:mango|strawberry|raspberry|blueberry|banana|pineapple|peach|fruit)\b/i;
+const sweetGlaze =
+  /\b(?:sweet[ -](?:and[ -])?(?:spicy|hot|chill?i)|honey[ -](?:chill?i|glazed)|sweet[ -]glazed)\b/i;
+const meatDish = /\b(?:chicken|mutton|lamb|pork|beef|turkey|duck)\b/i;
+const labelPatterns = { creamy, traditional, chocolate, crunchy: crunch };
+
+export function rankMixedCravings(rows, labels, sort) {
+  const match = (dish, label) => {
+    if (label === "sweet")
+      return (
+        fitsTaste(dish, dish.cuisine, "sweet") || sweetGlaze.test(dish.name)
+      );
+    if (label === "spicy") return dish.spice >= 3;
+    if (label === "meat")
+      return !dish.veg && !dish.egg && meatDish.test(dish.name);
+    if (label === "fruity")
+      return fruit.test(dish.name) || fruitFlavor.test(dish.name);
+    return labelPatterns[label]?.test(dish.name) ?? false;
+  };
+  const reasons = {
+    sweet: "sweet",
+    spicy: "spicy",
+    meat: "meat dish",
+    fruity: "fruit flavor",
+    creamy: "creamy",
+    traditional: "traditional sweet",
+    chocolate: "chocolate",
+    crunchy: "crispy-style",
+  };
+  const ranked = rows
+    .map((dish) => ({
+      ...dish,
+      matches: labels.filter((label) => match(dish, label)),
+    }))
+    .filter((dish) => dish.matches.length)
+    .sort(
+      (a, b) =>
+        b.matches.length - a.matches.length ||
+        (sort === "price"
+          ? a.price - b.price
+          : sort === "eta"
+            ? a.eta - b.eta
+            : b.rating - a.rating || a.eta - b.eta || a.price - b.price),
+    );
+  const exact = ranked.filter((dish) => dish.matches.length === labels.length);
+  const choices = exact.length
+    ? exact
+    : labels
+        .map((label) => ranked.find((dish) => dish.matches.includes(label)))
+        .filter(Boolean);
+  const seen = new Set();
+  return {
+    exact: exact.length > 0,
+    choices: choices
+      .filter((dish) => {
+        const key = dish.name
+          .toLowerCase()
+          .replace(/^(?:mini|small|large|family|regular|special)\s+/, "");
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 3)
+      .map(({ matches, ...dish }) => ({
+        ...dish,
+        reason: matches.map((x) => reasons[x]).join(" + "),
+      })),
+  };
+}
+
 export function inferCraving(t, previous, hasNamedDish) {
   if (hasNamedDish) return null;
   const style = Object.keys(kind).find((key) => kind[key].test(t));
