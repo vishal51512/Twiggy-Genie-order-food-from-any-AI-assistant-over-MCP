@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Your preferences | Twiggy Genie</title>
+    <link rel="stylesheet" href="/auth.css" />
+    <link rel="stylesheet" href="/preferences.css" />
+    <script defer src="/preferences.js"></script>
+  </head>
+  <body class="auth-page">
+    <main class="auth-box preferences-box">
+      <section class="intro" aria-labelledby="brand">
+        <p class="label">TWIGGY GENIE · FIRST-TIME SETUP</p>
+        <h1 id="brand">Make Genie <span>yours.</span></h1>
+        <p>
+          Tell us what you eat, where to look, and how much you want to spend.
+          You can update these choices later from your profile.
+        </p>
+      </section>
+      <section class="auth-panel" aria-labelledby="preferences-heading">
+        <h2 id="preferences-heading">Your food preferences</h2>
+        <p class="hint">
+          This is a simulator. Use a nickname or general area, not your real
+          address.
+        </p>
+        <form method="post" action="/api/profile" id="preferences-form">
+          <div class="preferences-grid">
+            <div>
+              <label for="city">City</label>
+              <select id="city" name="city" required>
+                <option value="">Loading cities…</option>
+              </select>
+            </div>
+            <div>
+              <label for="budget">Default budget (₹)</label>
+              <input
+                type="number"
+                id="budget"
+                name="budget"
+                value="500"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                required
+              />
+            </div>
+          </div>
+          <label for="diet">Diet</label>
+          <select id="diet" name="diet" required>
+            <option value="veg">Vegetarian</option>
+            <option value="jain">Jain</option>
+            <option value="eggetarian">Vegetarian + eggs</option>
+            <option value="nonveg">No dietary restriction</option>
+          </select>
+          <label for="allergens"
+            >Allergens to avoid <span class="optional">(optional)</span></label
+          >
+          <input
+            id="allergens"
+            name="allergens"
+            placeholder="Peanuts, dairy, gluten"
+            aria-describedby="allergen-hint"
+          />
+          <p class="hint" id="allergen-hint">
+            Separate each allergen with a comma. Leave blank if none.
+          </p>
+          <label for="address"
+            >Delivery area <span class="optional">(optional)</span></label
+          >
+          <input
+            id="address"
+            name="address"
+            maxlength="120"
+            placeholder="City centre"
+          />
+          <p id="preferences-error" role="alert"></p>
+          <button id="preferences-save" class="primary" type="submit" disabled>
+            Save and start chatting
+          </button>
+        </form>
+        <button id="preferences-logout" class="secondary" type="button">
+          Log out
+        </button>
+      </section>
+    </main>
+  </body>
+</html>

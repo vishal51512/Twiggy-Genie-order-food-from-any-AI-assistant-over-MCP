@@ -21,7 +21,7 @@ npm ci
 npm start
 ```
 
-Open [Genie](http://localhost:3000). New visitors land on the separate login page, with links to sign up or explicitly continue as a guest. After login, the browser uses an HttpOnly session cookie; logging out revokes it. Editing the profile clears the cart and any pending confirmation.
+Open [Genie](http://localhost:3000). New visitors land on the separate login page, with links to sign up or explicitly continue as a guest. On the first account sign-in, Twiggy asks for city, diet, allergens and budget on a dedicated preferences page. Returning users and demo guests go straight to chat. After login, the browser uses an HttpOnly session cookie; logging out revokes it. Editing the profile clears the cart and any pending confirmation.
 
 1. Try “Order paneer tikka” and then “Swap the paneer for something less spicy”.
 2. Check the preview and say “yes”. Watch status updates in chat or open Orders.
