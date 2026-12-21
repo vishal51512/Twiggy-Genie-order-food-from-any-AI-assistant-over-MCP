@@ -613,3 +613,42 @@ select,
     display: none;
   }
 }
+.bubble {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.picks {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.picks button,
+#share {
+  border-radius: 16px;
+  color: var(--green);
+  background: #eff8f2;
+  font-size: 13px;
+}
+#share {
+  justify-content: center;
+  margin: 0 auto 16px;
+  padding: 9px 20px;
+}
+#added {
+  color: #984600;
+}
+#link input {
+  font-size: 14px;
+}
+@media (max-width: 420px) {
+  .chips {
+    gap: 3px;
+  }
+  .chips button {
+    padding: 6px;
+  }
+  .chips button:last-child svg {
+    display: none;
+  }
+}

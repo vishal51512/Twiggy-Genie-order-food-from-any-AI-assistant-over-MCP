@@ -1,3 +1,4 @@
+import { safe } from "./allergens.js";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, createHash } from "node:crypto";
 import { z } from "zod";
@@ -7,6 +8,7 @@ db.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,profile TEXT,cart TEXT DEFAULT '{}',preview TEXT);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user TEXT REFERENCES users(id),expires INTEGER);
 CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),placed INTEGER,status TEXT,receipt TEXT);
+CREATE TABLE IF NOT EXISTS invites(code TEXT PRIMARY KEY,owner TEXT UNIQUE REFERENCES users(id),restaurant TEXT,expires INTEGER);
 CREATE INDEX IF NOT EXISTS history ON orders(user,placed);`);
 export const secret = () => randomBytes(32).toString("hex"),
   digest = (s) => createHash("sha256").update(s).digest("hex");
@@ -22,8 +24,11 @@ export const profile = z.object({
       cities.find(
         (c) =>
           c.toLowerCase() ===
-          ({ bangalore: "bengaluru", "new delhi": "delhi" }[v.toLowerCase()] ||
-            v.toLowerCase()),
+          (cities.some((city) => city.toLowerCase() === v.toLowerCase())
+            ? v.toLowerCase()
+            : { bangalore: "bengaluru", "new delhi": "delhi" }[
+                v.toLowerCase()
+              ] || v.toLowerCase()),
       ),
     )
     .refine(Boolean, "Unsupported city"),
@@ -82,6 +87,7 @@ const filters = {
   diet: diet.optional(),
   exclude_allergens: z.array(str).optional(),
   max_price: num.optional(),
+  sort_by: z.enum(["rating", "price", "eta"]).optional(),
   min_rating: z.number().optional(),
   max_eta: num.optional(),
   min_spice: num.optional(),
@@ -100,12 +106,18 @@ export const specs = {
     restaurant,
   ],
   add_to_cart: [
-    "Add quantity, set absolute quantity (0 removes), or atomically replace a dish using replace_id.",
+    "Add quantity, set absolute quantity (0 removes), or atomically replace a dish using replace_id. For multiple additions use additional.",
     {
       dish_id: str,
       quantity: num.max(99).default(1),
       mode: z.enum(["add", "set"]).default("add"),
       replace_id: str.optional(),
+      additional: z
+        .array(
+          z.strictObject({ dish_id: str, quantity: num.positive().max(99) }),
+        )
+        .max(30)
+        .optional(),
     },
     cart,
   ],
@@ -124,42 +136,21 @@ export const specs = {
   place_order: [
     "Only after explicit approval. Above ₹2000 ask again after first call, then repeat with second_confirmation true.",
     { confirmation_id: str, second_confirmation: z.boolean().default(false) },
-    receipt
-      .partial()
-      .extend({
-        requires_second_confirmation: z.literal(true).optional(),
-        total: num,
-      }),
+    receipt.partial().extend({
+      requires_second_confirmation: z.literal(true).optional(),
+      total: num,
+    }),
   ],
-  track_order: ["Track an order.", order, receipt],
+  track_order: [
+    "Track an order, optionally skipping cancelled orders for reordering.",
+    { ...order, skip_cancelled: z.boolean().optional() },
+    receipt,
+  ],
   cancel_order: ["Cancel before preparation begins.", order, receipt],
 };
 const byId = new Map(
   restaurants.flatMap((r) => r.dishes.map((d) => [d.dish_id, d])),
 );
-const aliases = {
-  milk: ["milk", "dairy", "lactose"],
-  peanut: ["peanut", "groundnut", "moongphali", "nut"],
-  cashew: ["nut", "cashew", "kaju", "almond", "pistachio", "walnut"],
-  wheat: ["gluten", "wheat"],
-  shellfish: ["seafood", "shellfish", "prawn", "shrimp"],
-  fish: ["fish", "seafood"],
-  soy: ["soy", "soya"],
-};
-function safe(d, diet, allergens) {
-  return (
-    (diet === "nonveg" ||
-      (d.veg && (diet !== "jain" || d.jain)) ||
-      (diet === "eggetarian" && d.egg)) &&
-    !d.allergens.some((a) =>
-      allergens.some((x) =>
-        (aliases[a] || [a]).some((k) =>
-          x.toLowerCase().replace(/[ -]/g, "").includes(k),
-        ),
-      ),
-    )
-  );
-}
 export function simulate() {
   db.prepare(
     `UPDATE orders SET status=CASE WHEN ?-placed>=60000 THEN 'DELIVERED' WHEN ?-placed>=35000 THEN 'OUT_FOR_DELIVERY' WHEN ?-placed>=15000 THEN 'PREPARING' WHEN ?-placed>=5000 THEN 'ACCEPTED' ELSE 'PLACED' END WHERE status NOT IN ('DELIVERED','CANCELLED')`,
@@ -197,7 +188,7 @@ function run(user, name, a) {
         d.eta <= (a.max_eta ?? Infinity) &&
         d.spice >= (a.min_spice ?? 0) &&
         d.spice <= (a.max_spice ?? 3) &&
-        d.rating >= (a.min_rating ?? 0) &&
+        Math.min(r.rating, d.rating) >= (a.min_rating ?? 0) &&
         r.cuisine.toLowerCase().includes(a.cuisine?.toLowerCase() || "") &&
         (!a.query ||
           a.query
@@ -216,7 +207,20 @@ function run(user, name, a) {
         .filter((r) => r.open)
         .map(menu)
         .filter((r) => r.dishes.length)
-        .map((r) => ({ ...r, dishes: r.dishes.slice(0, 5) })),
+        .map((r) => ({
+          ...r,
+          dishes: r.dishes
+            .sort((x, y) =>
+              a.sort_by === "price"
+                ? x.price - y.price
+                : a.sort_by === "eta"
+                  ? x.eta - y.eta
+                  : a.sort_by === "rating"
+                    ? y.rating - x.rating
+                    : 0,
+            )
+            .slice(0, 5),
+        })),
     };
   if (name === "get_menu") {
     const r = local.find((r) => r.restaurant_id === a.restaurant_id);
@@ -227,9 +231,14 @@ function run(user, name, a) {
     simulate();
     const o = db
       .prepare(
-        "SELECT * FROM orders WHERE user=? AND (? IS NULL OR id=?) ORDER BY placed DESC,rowid DESC LIMIT 1",
+        "SELECT * FROM orders WHERE user=? AND (? IS NULL OR id=?) AND (?=0 OR status!='CANCELLED') ORDER BY placed DESC,rowid DESC LIMIT 1",
       )
-      .get(user, a.order_id ?? null, a.order_id ?? null);
+      .get(
+        user,
+        a.order_id ?? null,
+        a.order_id ?? null,
+        Number(!!a.skip_cancelled),
+      );
     check(o, "Order not found");
     if (name === "cancel_order") {
       check(["PLACED", "ACCEPTED"].includes(o.status), "Too late to cancel");
@@ -248,6 +257,10 @@ function run(user, name, a) {
     else
       lines[a.dish_id] =
         (a.mode === "set" ? 0 : lines[a.dish_id] || 0) + a.quantity;
+    for (const item of a.additional ?? []) {
+      check(byId.has(item.dish_id), "Unknown dish");
+      lines[item.dish_id] = (lines[item.dish_id] || 0) + item.quantity;
+    }
   }
   const items = Object.entries(lines).map(([id, quantity]) => ({
       ...byId.get(id),
@@ -271,16 +284,22 @@ function run(user, name, a) {
       eta: Math.max(0, ...items.map((d) => d.eta)),
     };
   check(total <= p.budget, "Above your ₹" + p.budget + " budget");
-  if (name === "add_to_cart")
+  if (name === "add_to_cart") {
+    db.prepare("DELETE FROM invites WHERE owner=? AND restaurant!=?").run(
+      user,
+      r?.restaurant_id ?? "",
+    );
     db.prepare("UPDATE users SET cart=?,preview=NULL WHERE id=?").run(
       JSON.stringify(lines),
       user,
     );
+  }
   if (["view_cart", "add_to_cart"].includes(name)) return result;
   check(items.length, "Cart is empty");
   const summary = { ...result, address: p.address, city: p.city };
   if (name === "preview_order") {
     const ticket = {
+      snapshot: digest(JSON.stringify(summary)),
       confirmation_id: secret(),
       expires_at: Date.now() + 300000,
       requires_double_confirmation: total > 2000,
@@ -293,7 +312,8 @@ function run(user, name, a) {
   }
   check(
     preview?.confirmation_id === a.confirmation_id &&
-      preview.expires_at > Date.now(),
+      preview.expires_at > Date.now() &&
+      preview.snapshot === digest(JSON.stringify(summary)),
     "Invalid or expired confirmation",
   );
   if (total > 2000) {
@@ -315,5 +335,69 @@ function run(user, name, a) {
     JSON.stringify(summary),
   );
   db.prepare("UPDATE users SET cart='{}',preview=NULL WHERE id=?").run(user);
+  db.prepare("DELETE FROM invites WHERE owner=?").run(user);
   return { ...summary, order_id: id, status: "PLACED" };
+}
+
+// A group link grants only the right to see eligible dishes and add one serving.
+// Re-read both profiles and the original restaurant in the same transaction.
+export function group(user, action, args) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    let result;
+    if (action === "create") {
+      const cart = run(user, "view_cart", {});
+      check(cart.items.length, "Choose a restaurant by adding a dish first");
+      const key = secret(),
+        expires = Date.now() + 1800000;
+      db.prepare("INSERT OR REPLACE INTO invites VALUES(?,?,?,?)").run(
+        digest(key),
+        user,
+        cart.items[0].restaurant_id,
+        expires,
+      );
+      result = { key, expires };
+    } else if (action === "stop") {
+      db.prepare("DELETE FROM invites WHERE owner=?").run(user);
+      result = { closed: true };
+    } else {
+      const key = z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .parse(args.key);
+      const invite = db
+        .prepare("SELECT * FROM invites WHERE code=? AND expires>?")
+        .get(digest(key), Date.now());
+      check(invite, "Invite expired or closed");
+      const guest = JSON.parse(
+        db.prepare("SELECT profile FROM users WHERE id=?").get(user).profile,
+      );
+      const menu = run(invite.owner, "get_menu", {
+        restaurant_id: invite.restaurant,
+        diet: guest.diet,
+        exclude_allergens: guest.allergens,
+        max_price: guest.budget,
+      });
+      check(menu.open, "Restaurant closed");
+      if (action === "menu") result = restaurant.parse(menu);
+      else {
+        check(
+          action === "add" &&
+            menu.dishes.some((d) => d.dish_id === args.dish_id),
+          "Unavailable group item",
+        );
+        run(invite.owner, "add_to_cart", {
+          dish_id: args.dish_id,
+          mode: "add",
+          quantity: 1,
+        });
+        result = { added: true };
+      }
+    }
+    db.exec("COMMIT");
+    return result;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
 }

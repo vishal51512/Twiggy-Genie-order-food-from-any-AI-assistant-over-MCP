@@ -1,3 +1,5 @@
+import { rateLimit } from "express-rate-limit";
+import { cities, source } from "./catalogue.js";
 import express from "express";
 import { scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
@@ -6,6 +8,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   execute,
+  group,
   db,
   profile,
   secret,
@@ -19,6 +22,7 @@ const app = express(),
   port = Number(process.env.PORT || 3000),
   base = "http://127.0.0.1:" + port;
 app.disable("x-powered-by");
+if (process.env.RENDER === "true") app.set("trust proxy", 1);
 app.use((req, res, next) => {
   res.set({
     "Content-Security-Policy":
@@ -47,6 +51,29 @@ function session(id, res) {
   );
   res.set("Cache-Control", "no-store").json({ token });
 }
+app.get("/api/config", (_, res) =>
+  res.json({ cities, source, model: !!process.env.GENIE_API_KEY }),
+);
+app.use(
+  ["/api/signup", "/api/login"],
+  rateLimit({
+    windowMs: 60000,
+    limit: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "Please wait a minute before signing in again." },
+  }),
+);
+app.use(
+  "/api/eval/token",
+  rateLimit({
+    windowMs: 60000,
+    limit: 300,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "Please wait before creating more guest accounts." },
+  }),
+);
 app.post(["/api/eval/token", "/api/signup", "/api/login"], async (req, res) => {
   let id = secret(),
     email = null,
@@ -129,6 +156,13 @@ app.post("/mcp", async (req, res) => {
 app.all("/mcp", (_, res) => res.sendStatus(405));
 const states = new Map(),
   busy = new Set();
+setInterval(() => {
+  for (const [key, state] of states)
+    if (state.active < Date.now() - 1800000 && !busy.has(key))
+      states.delete(key);
+  db.prepare("DELETE FROM sessions WHERE expires<=?").run(Date.now());
+  db.prepare("DELETE FROM invites WHERE expires<=?").run(Date.now());
+}, 600000).unref();
 app.get("/api/profile", (req, res) =>
   res.json({ ...JSON.parse(req.user.profile), email: req.user.email }),
 );
@@ -138,14 +172,18 @@ app.put("/api/profile", (req, res) => {
   db.prepare(
     "UPDATE users SET profile=?,preview=NULL,cart='{}' WHERE id=?",
   ).run(JSON.stringify(p), req.user.id);
+  db.prepare("DELETE FROM invites WHERE owner=?").run(req.user.id);
   states.delete(req.user.id);
-  res.json(p);
+  res.json({ ...p, email: req.user.email });
 });
 app.post("/api/logout", (req, res) => {
   db.prepare("DELETE FROM sessions WHERE token=?").run(digest(req.token));
   states.delete(req.user.id);
   res.json({});
 });
+app.post("/api/group/:action", (req, res) =>
+  res.json(group(req.user.id, req.params.action, req.body)),
+);
 app.post("/api/tools/:name", (req, res) =>
   res.json(execute(req.user.id, req.params.name, req.body)),
 );
@@ -166,7 +204,8 @@ app.get("/api/orders", (req, res) =>
 app.get("/api/events", (req, res) => {
   res.set({ "Content-Type": "text/event-stream", "X-Accel-Buffering": "no" });
   res.flushHeaders();
-  let previous = "";
+  let previous = "",
+    ticks = 0;
   const timer = setInterval(() => {
     if (
       !db
@@ -174,17 +213,21 @@ app.get("/api/events", (req, res) => {
         .get(digest(req.token), Date.now())
     )
       return res.end();
-    const data = JSON.stringify(
-      db
+    const current = db
+      .prepare("SELECT cart FROM users WHERE id=?")
+      .get(req.user.id);
+    const data = JSON.stringify({
+      ...db
         .prepare(
-          "SELECT id,status FROM orders WHERE user=? ORDER BY placed DESC LIMIT 1",
+          "SELECT id,status FROM orders WHERE user=? ORDER BY placed DESC,rowid DESC LIMIT 1",
         )
-        .get(req.user.id) || {},
-    );
+        .get(req.user.id),
+      cartRevision: digest(current.cart),
+    });
     if (data !== previous) {
       res.write("data: " + data + "\n\n");
       previous = data;
-    }
+    } else if (++ticks % 15 === 0) res.write(": ping\n\n");
   }, 1000);
   res.on("close", () => clearInterval(timer));
 });
@@ -199,7 +242,13 @@ app.post("/api/chat", async (req, res) => {
   });
   let client;
   const emit = (data) => res.write(JSON.stringify(data) + "\n");
-  const state = states.get(id) || {};
+  const sessionId = digest(req.token);
+  const previous = states.get(id);
+  const state =
+    previous?.sessionId === sessionId && previous.active > Date.now() - 1800000
+      ? previous
+      : { sessionId };
+  state.active = Date.now();
   states.set(id, state);
   try {
     client = await connect(base, req.token);
@@ -222,7 +271,7 @@ app.post("/api/chat", async (req, res) => {
     }
   } catch (e) {
     state.pending = null;
-    emit({ text: e.message.slice(0, 180) });
+    emit({ error: true, text: e.message.slice(0, 180) });
   } finally {
     busy.delete(id);
     res.end();
@@ -234,4 +283,7 @@ app.use((err, req, res, next) =>
     .status(400)
     .json({ error: err.issues?.[0]?.message || err.message.slice(0, 160) }),
 );
-app.listen(port, "0.0.0.0", () => console.log("Twiggy listening on " + port));
+app.listen(port, "0.0.0.0", (err) => {
+  if (err) throw err;
+  console.log("Twiggy listening on " + port);
+});

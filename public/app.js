@@ -11,7 +11,9 @@ let token = localStorage.twiggy,
   voice = false,
   busy = false,
   events,
-  latest;
+  latest,
+  config,
+  currentCart = "";
 const defaults = {
   diet: "veg",
   city: "Bengaluru",
@@ -102,11 +104,25 @@ function receipt(c, edit = false) {
 }
 async function refresh() {
   const c = await api("tools/view_cart", {});
+  const signature = JSON.stringify(c.items);
+  if (currentCart && currentCart !== signature && !busy) {
+    $("messages")
+      .querySelectorAll("button")
+      .forEach((b) => b.remove());
+    if (c.items.length)
+      bubble(
+        "Your cart changed. Review the updated order before confirming.",
+        "trace",
+      );
+  }
+  currentCart = signature;
   $("counter").textContent = c.items.reduce((sum, d) => sum + d.quantity, 0);
   $("basket").innerHTML = !c.items.length
     ? $("empty").innerHTML
     : receipt(c, true) +
-      '<button class="primary" data-ask="preview">Review order</button>';
+      '<button class="primary" data-ask="preview">Review order</button><button id="share"><i data-lucide="users"></i>Start group order</button>';
+  if ($("share")) $("share").onclick = share;
+  icons();
   $("basket")
     .querySelectorAll("[data-change]")
     .forEach(
@@ -140,7 +156,8 @@ async function stream(r, fn) {
     buf += value;
     const lines = buf.split("\n");
     buf = lines.pop();
-    for (const l of lines) if (l) fn(JSON.parse(l.replace(/^data: /, "")));
+    for (const l of lines)
+      if (l && !l.startsWith(":")) fn(JSON.parse(l.replace(/^data: /, "")));
   }
 }
 async function ask(message) {
@@ -155,13 +172,14 @@ async function ask(message) {
   $("prompt").value = "";
   const trace = bubble("Thinking…", "trace"),
     steps = [];
-  let answer, summary;
+  let answer, summary, options;
   try {
     await stream(await api("chat", { message }), (e) => {
       if (e.tool) {
         steps.push(e.tool.replaceAll("_", " "));
         trace.textContent = "✦  " + steps.join("  →  ");
       }
+      if (e.options) options = e.options;
       if (e.preview) {
         summary = bubble("", "summary");
         summary.innerHTML = receipt(e.preview);
@@ -174,12 +192,28 @@ async function ask(message) {
       scrollEnd();
     });
     if (!steps.length) trace.remove();
+    if (options && answer)
+      answer.insertAdjacentHTML(
+        "beforeend",
+        '<div class="picks">' +
+          options
+            .map(
+              (d, i) =>
+                '<button data-ask="' +
+                ["first", "second", "third"][i] +
+                '">+ ' +
+                esc(d.name) +
+                "</button>",
+            )
+            .join("") +
+          "</div>",
+      );
     if (summary || answer?.textContent.includes("yes again"))
       answer.insertAdjacentHTML(
         "beforeend",
         '<button class="primary" data-ask="yes">Yes, place order</button>',
       );
-    if (voice && answer)
+    if (voice && answer && window.speechSynthesis)
       speechSynthesis.speak(new SpeechSynthesisUtterance(answer.textContent));
     await refresh();
   } catch (e) {
@@ -214,7 +248,11 @@ function settings(mode = "profile") {
     values
       .map(
         (v) =>
-          "<option " + (v === p[key] ? "selected" : "") + ">" + v + "</option>",
+          "<option " +
+          (v === p[key] ? "selected" : "") +
+          ">" +
+          esc(v) +
+          "</option>",
       )
       .join("") +
     "</select></label>";
@@ -230,14 +268,7 @@ function settings(mode = "profile") {
         : "") +
       (mode === "login"
         ? ""
-        : select("City", "city", [
-            "Bengaluru",
-            "Mumbai",
-            "Delhi",
-            "Hyderabad",
-            "Pune",
-            "Chennai",
-          ]) +
+        : select("City", "city", config.cities) +
           field("Address", "address", p.address) +
           select("Diet", "diet", ["veg", "nonveg", "jain", "eggetarian"]) +
           field(
@@ -360,12 +391,127 @@ $("composer").onsubmit = (e) => {
   e.preventDefault();
   ask($("prompt").value);
 };
+function share() {
+  dialog(
+    '<h2>Group order</h2><p>Anyone with a link can add dishes from this restaurant for 30 minutes. Only you can check out. A new link replaces the old one.</p><button class="primary" id="invite">Create invite link</button><div id="link"></div><button id="stopGroup">Stop sharing</button>',
+  );
+  $("invite").onclick = async () => {
+    try {
+      const { key } = await api("group/create", {});
+      $("link").innerHTML =
+        '<input aria-label="Invite link" id="shareLink" readonly><button id="copy">Copy link</button>';
+      $("shareLink").value = location.origin + "/#group=" + key;
+      $("copy").onclick = async () => {
+        $("shareLink").select();
+        try {
+          await navigator.clipboard.writeText($("shareLink").value);
+          $("copy").textContent = "Copied";
+        } catch {
+          $("copy").textContent = "Select and copy the link";
+        }
+      };
+    } catch (e) {
+      $("link").textContent = e.message;
+    }
+  };
+  $("stopGroup").onclick = async () => {
+    await api("group/stop", {});
+    $("modal").close();
+  };
+}
+async function join(key) {
+  const menu = await api("group/menu", { key });
+  dialog(
+    "<h2>" +
+      esc(menu.name) +
+      "</h2><p>Group order in " +
+      esc(menu.city) +
+      '. Your choices go into the host’s cart. Check your dietary preferences before adding food.</p><button id="setPrefs">Edit preferences</button><p role="status" id="added"></p>' +
+      (menu.dishes
+        .map(
+          (d) =>
+            '<div class="line">' +
+            esc(d.name) +
+            " · ₹" +
+            d.price +
+            '<button data-group="' +
+            esc(d.dish_id) +
+            '">Add</button></div>',
+        )
+        .join("") || "<p>No matching dishes.</p>"),
+  );
+  $("setPrefs").onclick = () => settings();
+  document.querySelectorAll("[data-group]").forEach(
+    (b) =>
+      (b.onclick = async () => {
+        b.disabled = true;
+        try {
+          await api("group/add", { key, dish_id: b.dataset.group });
+          b.textContent = "Added ✓";
+        } catch (e) {
+          b.textContent = "Try again";
+          $("added").textContent = e.message;
+          $("added").scrollIntoView();
+        } finally {
+          b.disabled = false;
+        }
+      }),
+  );
+}
+async function watch() {
+  let prev, revision;
+  while (!events.signal.aborted) {
+    try {
+      await stream(
+        await api("events", undefined, "GET", events.signal),
+        (o) => {
+          if (o.cartRevision !== revision) {
+            revision = o.cartRevision;
+            refresh().catch(console.error);
+          }
+          if (
+            o.id &&
+            o.id === latest &&
+            o.status !== prev &&
+            o.status !== "PLACED"
+          )
+            bubble("Order update · " + o.status.replaceAll("_", " "), "trace");
+          prev = o.status;
+        },
+      );
+    } catch (e) {
+      if (e.message === "Sign in required") return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+}
 async function start() {
   icons();
+  config = await api("config");
+  defaults.city = config.cities[0];
+  const hour = Number(
+    new Date().toLocaleString("en-GB", {
+      hour: "2-digit",
+      hourCycle: "h23",
+      timeZone: "Asia/Kolkata",
+    }),
+  );
+  const meal =
+    hour < 11
+      ? "Breakfast"
+      : hour < 15
+        ? "Lunch"
+        : hour < 18
+          ? "Snack"
+          : "Dinner";
+  $("meal").dataset.ask = "Suggest " + meal.toLowerCase();
+  $("mealName").textContent = meal + " picks";
   if (token)
     try {
       profile = await api("profile");
-    } catch {}
+    } catch (e) {
+      if (e.message !== "Sign in required") throw e;
+    }
   if (!profile) {
     token = localStorage.twiggy = (await api("eval/token", defaults)).token;
     profile = defaults;
@@ -373,9 +519,8 @@ async function start() {
   state(profile);
   await refresh();
   events = new AbortController();
-  await stream(await api("events", undefined, "GET", events.signal), (o) => {
-    if (o.id && o.id === latest && o.status !== "PLACED")
-      bubble("Order update · " + o.status.replaceAll("_", " "), "trace");
-  });
+  watch();
+  if (/^#group=[a-f0-9]{64}$/.test(location.hash))
+    await join(location.hash.slice(7));
 }
 start().catch((e) => bubble(e.message));

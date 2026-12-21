@@ -25,7 +25,9 @@
     "@fontsource-variable/dm-sans": "^5.3.1",
     "@fontsource/fraunces": "^5.3.2",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "csv-parse": "^7.0.3",
     "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
     "lucide": "^1.94.0",
     "zod": "^4.6.7"
   },
