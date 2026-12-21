@@ -60,12 +60,23 @@ try {
   await page.getByRole("button", { name: "Try as a guest" }).click();
   await page.locator("#tags span").first().waitFor();
   await page.evaluate(() => document.fonts.ready);
+  const checkSuggestions = async () => {
+    const tops = await page
+      .locator(".cards button")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getBoundingClientRect().top),
+      );
+    assert.equal(new Set(tops).size, 1, "All featured cards fit on one row");
+    await page.getByRole("button", { name: "Sweet & light" }).waitFor();
+  };
+  await checkSuggestions();
   await page.screenshot({ path: "/tmp/d.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth),
     390,
   );
+  await checkSuggestions();
   await page.screenshot({ path: "/tmp/m.png" });
   await page.locator(".cards button").first().click();
   await page.locator("[data-ask=yes]").click({ timeout: 5000 });

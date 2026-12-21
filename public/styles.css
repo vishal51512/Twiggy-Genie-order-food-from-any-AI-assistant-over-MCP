@@ -648,8 +648,21 @@ select,
   .chips button {
     padding: 6px;
   }
-  .chips button:last-child svg {
+  .chips svg {
     display: none;
+  }
+}
+@media (max-width: 365px) {
+  .chips {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+  }
+  .chips button {
+    justify-content: center;
+  }
+  .chips svg {
+    display: block;
   }
 }
 
