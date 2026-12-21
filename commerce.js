@@ -1,3 +1,4 @@
+import { fitsTaste } from "./cravings.js";
 import { safe } from "./allergens.js";
 import { db, transaction } from "./db.js";
 export { db } from "./db.js";
@@ -75,6 +76,7 @@ const receipt = cart.extend({
   city: str,
 });
 const filters = {
+  taste: z.enum(["sweet", "savory", "spicy", "mild"]).optional(),
   query: str.optional(),
   cuisine: str.optional(),
   veg: z.boolean().optional(),
@@ -187,6 +189,7 @@ async function run(user, name, a) {
     ...r,
     dishes: r.dishes.filter(
       (d) =>
+        fitsTaste(d, r.cuisine, a.taste) &&
         safe(d, p.diet, p.allergens) &&
         safe(d, a.diet || "nonveg", a.exclude_allergens || []) &&
         (!a.veg || d.veg) &&

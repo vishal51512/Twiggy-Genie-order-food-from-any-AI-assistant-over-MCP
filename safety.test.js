@@ -346,3 +346,63 @@ test("Hinglish quantities, spice, budget and exclusions survive normalization", 
   await chat("clear cart");
   assert.ok(!(await chat("do teekhe dosa under ₹250")).some((e) => e.preview));
 });
+
+test("a sweet craving returns grounded choices without cart writes and accepts a refinement", async (t) => {
+  const h = await harness(3157);
+  t.after(h.stop);
+  const token = await h.token({ budget: 220, allergens: ["peanuts"] });
+  const send = (message) => h.post("chat", { message }, token);
+  const first = await send("Something sweet but light under ₹200");
+  const options = first.find((e) => e.options)?.options ?? [];
+  assert.equal(options[0]?.name, "Fruit Bowl");
+  assert.ok(
+    options.length <= 3 && options.every((e) => e.price < 200 && e.reason),
+  );
+  assert.equal((await h.post("tools/view_cart", {}, token)).total, 0);
+  const second = await send("make it creamy");
+  assert.match(
+    second.find((e) => e.options)?.options[0]?.name ?? "",
+    /Ice Cream/,
+  );
+  assert.equal((await h.post("tools/view_cart", {}, token)).total, 0);
+  const refusal = await send("yes");
+  assert.ok(refusal.every((e) => !e.order));
+  await send("Something sweet but less sweet");
+  const fruity = await send("first");
+  assert.ok(fruity.some((e) => e.preview));
+  assert.ok(fruity.every((e) => !e.order));
+});
+test("craving recommendations enforce diet, saved allergens, and remaining budget", async (t) => {
+  const h = await harness(3158);
+  t.after(h.stop);
+  const token = await h.token({
+    diet: "jain",
+    budget: 155,
+    allergens: ["dairy", "tree nuts"],
+  });
+  const first = await h.post(
+    "chat",
+    { message: "Kuch meetha but light" },
+    token,
+  );
+  assert.deepEqual(
+    first.find((e) => e.options)?.options.map((x) => x.name),
+    ["Fruit Bowl"],
+  );
+  assert.equal((await h.post("tools/view_cart", {}, token)).items.length, 0);
+  const tooCheap = await h.post(
+    "chat",
+    { message: "Something sweet under ₹90" },
+    token,
+  );
+  assert.ok(!tooCheap.some((e) => e.options || e.order));
+  const sugar = await h.post(
+    "chat",
+    { message: "Something sweet but sugar-free" },
+    token,
+  );
+  assert.match(
+    sugar.map((e) => e.text ?? "").join(""),
+    /doesn’t list verified sugar/,
+  );
+});

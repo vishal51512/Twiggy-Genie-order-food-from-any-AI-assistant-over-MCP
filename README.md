@@ -81,6 +81,12 @@ Set `GROQ_API_KEY` in the web service's Environment settings. `GROQ_MODEL` is op
 
 For an intentional Groq evaluation, set `TWIGGY_EVAL_USE_MODEL=1` and supply `INPUT_USD_PER_MILLION` and `OUTPUT_USD_PER_MILLION`. Missing token counts or rates for reported model calls produce a null cost. Never commit a provider key.
 
+### Try a craving
+
+- **Something sweet but light**: see up to three real catalogue options with a reason, price and ETA. Genie checks the saved diet, allergens and budget and leaves the cart untouched.
+- **Make it creamy**: refine those suggestions without resetting the limits. Choose an option to add it and get a preview; ordering still needs a separate confirmation.
+- Groq (when configured) classifies ambiguous craving language and may prompt for a specific style. It only sees the current text and tentative taste/style labels. The app ranks the dish results; it does not invent sugar, nutrition or allergen information.
+
 ## HTTP endpoints
 
 - POST /api/signup accepts email, password (8–100 characters) and the profile fields above. POST /api/login takes email and password. Both return a token.

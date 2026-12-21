@@ -1,5 +1,6 @@
 import { safe } from "./allergens.js";
-import { plan } from "./planner.js";
+import { plan, planCraving } from "./planner.js";
+import { inferCraving, rankCravings } from "./cravings.js";
 
 const numbers = {
   one: 1,
@@ -101,6 +102,23 @@ const noMatch =
   "I couldn’t find a match within those limits. Which other dish would you like?";
 const over =
   "That would exceed your budget. Which lower-priced dish would you like?";
+function pList(d, i) {
+  return (
+    i +
+    1 +
+    ". " +
+    d.name +
+    " from " +
+    d.restaurant +
+    " · ₹" +
+    d.price +
+    " · " +
+    d.eta +
+    " min (" +
+    d.reason +
+    ")"
+  );
+}
 export async function chat(message, s, call, emit, p) {
   let t = message
     .toLowerCase()
@@ -119,7 +137,8 @@ export async function chat(message, s, call, emit, p) {
     .replaceAll("biryaniyan", "biryani")
     .trim()
     .replace(/[.!?]+$/, "");
-  const { pending, options, editRequest } = s;
+  const { pending, options, editRequest, craving: previousCraving } = s;
+  s.craving = null;
   s.editRequest = null;
   s.pending = null;
   s.options = null;
@@ -195,6 +214,10 @@ export async function chat(message, s, call, emit, p) {
   ) {
     t = editRequest + " " + t;
   }
+  if (
+    /\b(?:sugar[ -]?free|no (?:added )?sugar|diabetic[ -]?friendly)\b/.test(t)
+  )
+    return "The menu doesn’t list verified sugar or nutrition information. I can’t confirm that requirement. Nothing was added.";
   if (/vegan|keto|halal|kosher/.test(t))
     return "I can’t verify that dietary requirement from this menu. Nothing was added.";
   let cart = await call("view_cart");
@@ -263,11 +286,21 @@ export async function chat(message, s, call, emit, p) {
     if (!menu.open || lines.some((d) => !d.dish_id)) return noMatch;
     return add(lines);
   }
+  const refiningCraving =
+    previousCraving &&
+    !cart.items.length &&
+    /^make (?:it|that) (?:more |less )?(?:fruity|fruit.?based|creamy|traditional|chocolatey|lighter|light|crunchy|crispy|sweet|milder|spicier|cheaper)\b/.test(
+      t,
+    );
   const swap =
-    /swap|replace|instead|make it milder/.test(t) ||
-    (cart.items.length && /less spicy/.test(t));
+    !refiningCraving &&
+    (/swap|replace|instead|make it milder/.test(t) ||
+      (cart.items.length && /less spicy/.test(t)));
   const remove = /remove|delete|clear (?:my )?cart/.test(t);
-  const edit = /make (?:it|that)|change quantity|double it/.test(t) && !swap;
+  const edit =
+    /make (?:it|that)|change quantity|double it/.test(t) &&
+    !swap &&
+    !refiningCraving;
   let old;
   if (remove || swap || edit) {
     const target = keywords(t.split(/ for | with | to /)[0]);
@@ -304,6 +337,72 @@ export async function chat(message, s, call, emit, p) {
       s.filters = f;
       return cart.items.length ? review() : "Your cart is empty.";
     }
+  }
+  // Vague cravings only browse. Named dishes and explicit cart edits keep their existing paths.
+  const namedDish = keywords(t).some(
+    (w) =>
+      !["dessert", "healthy", "mango", "chocolate", "plain", "fried"].includes(
+        w,
+      ),
+  );
+  const craving =
+    !old && !swap && !remove && !edit
+      ? inferCraving(t, previousCraving, namedDish)
+      : null;
+  if (craving) {
+    const interpreted = await planCraving(message, craving, emit);
+    // Explicitly detected taste and text constraints always take precedence.
+    const style =
+      craving.style !== "any" ? craving.style : interpreted?.style || "any";
+    const taste =
+      craving.taste === "any" ? interpreted?.taste || "any" : craving.taste;
+    s.craving = { taste, style };
+    if (taste === "any" || (interpreted?.clarify && style === "any")) {
+      return wait(
+        taste === "sweet"
+          ? "Do you mean something fruity, creamy, or a traditional mithai? I haven’t added anything."
+          : taste === "any"
+            ? "Are you in the mood for sweet, spicy, or something mild?"
+            : "What matters more right now: something lighter, crunchy, or more filling?",
+      );
+    }
+    const remaining = cap - cart.total;
+    if (remaining < 1) return wait(over);
+    const sort_by = /cheap|lowest price/.test(t)
+      ? "price"
+      : /quick|fast/.test(t)
+        ? "eta"
+        : "rating";
+    const filter = { ...f, taste, max_price: remaining, sort_by };
+    const rid = cart.items[0]?.restaurant_id;
+    const results = rid
+      ? [await call("get_menu", { ...filter, restaurant_id: rid })]
+      : (await call("search_restaurants", filter)).restaurants;
+    const { options: choices, styleMatched } = rankCravings(
+      results
+        .filter((r) => r.open)
+        .flatMap((r) =>
+          r.dishes.map((d) => ({ ...d, restaurant: r.name, quantity: 1 })),
+        ),
+      taste,
+      style,
+      sort_by,
+    );
+    if (!choices.length)
+      return wait(
+        "I couldn’t find a matching dish within your dietary or budget limits. Want to try another flavor?",
+      );
+    s.options = choices;
+    emit({ options: choices });
+    const lines = choices.map((d, i) => pList(d, i)).join("\n");
+    const disclaimer = craving.sugary
+      ? "\nThe menu doesn’t list sugar amounts, so I can’t verify which is less sweet."
+      : "";
+    const intro =
+      style !== "any" && !styleMatched
+        ? "No exact style match, but these fit your other limits:"
+        : "Here are some options for that craving:";
+    return wait(intro + "\n" + lines + disclaimer + "\nWhich would you like?");
   }
   let browse =
     /\b(show|find|list|browse|options|recommend|suggest|menu|compare)\b/.test(
