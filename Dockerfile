@@ -6,6 +6,7 @@ RUN --mount=type=secret,id=proxy_ca if [ -f /run/secrets/proxy_ca ]; then export
     npm ci --omit=dev --no-audit --fetch-retries=1 && mkdir -p /data && chown node:node /data
 COPY public ./public
 COPY server.js commerce.js catalogue.js agent.js client.js ./
+RUN chmod -R a+rX /app
 ENV DB=/data/twiggy.db PORT=3000
 USER node
 EXPOSE 3000
