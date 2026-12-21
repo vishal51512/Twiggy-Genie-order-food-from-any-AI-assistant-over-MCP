@@ -1,15 +1,9 @@
 import { safe } from "./allergens.js";
-import { DatabaseSync } from "node:sqlite";
+import { db, transaction } from "./db.js";
+export { db } from "./db.js";
 import { randomBytes, createHash } from "node:crypto";
 import { z } from "zod";
 import { restaurants, cities } from "./catalogue.js";
-export const db = new DatabaseSync(process.env.DB || "twiggy.db");
-db.exec(`PRAGMA journal_mode=WAL;
-CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,profile TEXT,cart TEXT DEFAULT '{}',preview TEXT);
-CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user TEXT REFERENCES users(id),expires INTEGER);
-CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),placed INTEGER,status TEXT,receipt TEXT);
-CREATE TABLE IF NOT EXISTS invites(code TEXT PRIMARY KEY,owner TEXT UNIQUE REFERENCES users(id),restaurant TEXT,expires INTEGER);
-CREATE INDEX IF NOT EXISTS history ON orders(user,placed);`);
 export const secret = () => randomBytes(32).toString("hex"),
   digest = (s) => createHash("sha256").update(s).digest("hex");
 export function check(ok, msg) {
@@ -96,7 +90,7 @@ const filters = {
 const order = { order_id: str.optional().describe("Defaults to latest order") };
 export const specs = {
   search_restaurants: [
-    "Find open restaurants with matching safe dishes in your city. ETA in minutes, prices INR, spice 0–3.",
+    "Find open restaurants with matching safe dishes in your city. ETA in minutes, prices INR, spice 0–5.",
     filters,
     z.object({ restaurants: z.array(restaurant) }),
   ],
@@ -151,29 +145,40 @@ export const specs = {
 const byId = new Map(
   restaurants.flatMap((r) => r.dishes.map((d) => [d.dish_id, d])),
 );
-export function simulate() {
-  db.prepare(
-    `UPDATE orders SET status=CASE WHEN ?-placed>=60000 THEN 'DELIVERED' WHEN ?-placed>=35000 THEN 'OUT_FOR_DELIVERY' WHEN ?-placed>=15000 THEN 'PREPARING' WHEN ?-placed>=5000 THEN 'ACCEPTED' ELSE 'PLACED' END WHERE status NOT IN ('DELIVERED','CANCELLED')`,
-  ).run(...Array(4).fill(Date.now()));
+export async function simulate(user) {
+  const now = Date.now();
+  const whereUser = user == null ? "" : " AND user_id=?";
+  await db
+    .prepare(
+      `UPDATE twiggy_private.orders SET status=CASE WHEN ?::bigint-placed>=60000 THEN 'DELIVERED' WHEN ?::bigint-placed>=35000 THEN 'OUT_FOR_DELIVERY' WHEN ?::bigint-placed>=15000 THEN 'PREPARING' ELSE 'ACCEPTED' END WHERE status NOT IN ('DELIVERED','CANCELLED') AND placed<=?::bigint-5000${whereUser}`,
+    )
+    .run(now, now, now, now, ...(user == null ? [] : [user]));
 }
-setInterval(simulate, 1000).unref();
-export function execute(user, name, args) {
+let simulating = false;
+setInterval(async () => {
+  if (simulating) return;
+  simulating = true;
+  try {
+    await simulate();
+  } catch {
+    console.error("Twiggy order simulator could not update state");
+  } finally {
+    simulating = false;
+  }
+}, 1000).unref();
+
+export async function execute(user, name, args) {
   check(Object.hasOwn(specs, name), "Unknown tool");
   const [, schema, out] = specs[name],
     a = z.strictObject(schema).parse(args);
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = out.parse(run(user, name, a));
-    db.exec("COMMIT");
-    return result;
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
+  return transaction(async () => out.parse(await run(user, name, a)));
 }
-function run(user, name, a) {
-  const row = db.prepare("SELECT * FROM users WHERE id=?").get(user),
-    p = JSON.parse(row.profile),
+async function run(user, name, a) {
+  const row = await db
+    .prepare("SELECT * FROM twiggy_private.users WHERE id=? FOR UPDATE")
+    .get(user);
+  check(row, "Account not found");
+  const p = JSON.parse(row.profile),
     lines = JSON.parse(row.cart),
     preview = JSON.parse(row.preview);
   const local = restaurants.filter((r) => r.city === p.city);
@@ -187,7 +192,7 @@ function run(user, name, a) {
         d.price <= Math.min(p.budget, a.max_price ?? Infinity) &&
         d.eta <= (a.max_eta ?? Infinity) &&
         d.spice >= (a.min_spice ?? 0) &&
-        d.spice <= (a.max_spice ?? 3) &&
+        d.spice <= (a.max_spice ?? 5) &&
         Math.min(r.rating, d.rating) >= (a.min_rating ?? 0) &&
         r.cuisine.toLowerCase().includes(a.cuisine?.toLowerCase() || "") &&
         (!a.query ||
@@ -228,10 +233,10 @@ function run(user, name, a) {
     return menu(r);
   }
   if (name === "track_order" || name === "cancel_order") {
-    simulate();
-    const o = db
+    await simulate(user);
+    const o = await db
       .prepare(
-        "SELECT * FROM orders WHERE user=? AND (? IS NULL OR id=?) AND (?=0 OR status!='CANCELLED') ORDER BY placed DESC,rowid DESC LIMIT 1",
+        "SELECT * FROM twiggy_private.orders WHERE user_id=? AND (?::text IS NULL OR id=?) AND (?::int=0 OR status!='CANCELLED') ORDER BY placed DESC,seq DESC LIMIT 1",
       )
       .get(
         user,
@@ -243,7 +248,9 @@ function run(user, name, a) {
     if (name === "cancel_order") {
       check(["PLACED", "ACCEPTED"].includes(o.status), "Too late to cancel");
       o.status = "CANCELLED";
-      db.prepare("UPDATE orders SET status=? WHERE id=?").run(o.status, o.id);
+      await db
+        .prepare("UPDATE twiggy_private.orders SET status=? WHERE id=?")
+        .run(o.status, o.id);
     }
     return { ...JSON.parse(o.receipt), order_id: o.id, status: o.status };
   }
@@ -285,14 +292,14 @@ function run(user, name, a) {
     };
   check(total <= p.budget, "Above your ₹" + p.budget + " budget");
   if (name === "add_to_cart") {
-    db.prepare("DELETE FROM invites WHERE owner=? AND restaurant!=?").run(
-      user,
-      r?.restaurant_id ?? "",
-    );
-    db.prepare("UPDATE users SET cart=?,preview=NULL WHERE id=?").run(
-      JSON.stringify(lines),
-      user,
-    );
+    await db
+      .prepare(
+        "DELETE FROM twiggy_private.invites WHERE owner=? AND restaurant!=?",
+      )
+      .run(user, r?.restaurant_id ?? "");
+    await db
+      .prepare("UPDATE twiggy_private.users SET cart=?,preview=NULL WHERE id=?")
+      .run(JSON.stringify(lines), user);
   }
   if (["view_cart", "add_to_cart"].includes(name)) return result;
   check(items.length, "Cart is empty");
@@ -304,10 +311,9 @@ function run(user, name, a) {
       expires_at: Date.now() + 300000,
       requires_double_confirmation: total > 2000,
     };
-    db.prepare("UPDATE users SET preview=? WHERE id=?").run(
-      JSON.stringify(ticket),
-      user,
-    );
+    await db
+      .prepare("UPDATE twiggy_private.users SET preview=? WHERE id=?")
+      .run(JSON.stringify(ticket), user);
     return { ...summary, ...ticket };
   }
   check(
@@ -318,61 +324,80 @@ function run(user, name, a) {
   );
   if (total > 2000) {
     if (!preview.once) {
-      db.prepare("UPDATE users SET preview=? WHERE id=?").run(
-        JSON.stringify({ ...preview, once: true }),
-        user,
-      );
+      await db
+        .prepare("UPDATE twiggy_private.users SET preview=? WHERE id=?")
+        .run(JSON.stringify({ ...preview, once: true }), user);
       return { requires_second_confirmation: true, total };
     }
     check(a.second_confirmation, "Second confirmation required");
   }
   const id = secret().slice(0, 16);
-  db.prepare("INSERT INTO orders VALUES(?,?,?,?,?)").run(
-    id,
-    user,
-    Date.now(),
-    "PLACED",
-    JSON.stringify(summary),
-  );
-  db.prepare("UPDATE users SET cart='{}',preview=NULL WHERE id=?").run(user);
-  db.prepare("DELETE FROM invites WHERE owner=?").run(user);
+  await db
+    .prepare(
+      "INSERT INTO twiggy_private.orders(id,user_id,placed,status,receipt) VALUES(?,?,?,?,?)",
+    )
+    .run(id, user, Date.now(), "PLACED", JSON.stringify(summary));
+  await db
+    .prepare(
+      "UPDATE twiggy_private.users SET cart='{}',preview=NULL WHERE id=?",
+    )
+    .run(user);
+  await db
+    .prepare("DELETE FROM twiggy_private.invites WHERE owner=?")
+    .run(user);
   return { ...summary, order_id: id, status: "PLACED" };
 }
 
 // A group link grants only the right to see eligible dishes and add one serving.
 // Re-read both profiles and the original restaurant in the same transaction.
-export function group(user, action, args) {
-  db.exec("BEGIN IMMEDIATE");
-  try {
+export async function group(user, action, args) {
+  return transaction(async () => {
     let result;
     if (action === "create") {
-      const cart = run(user, "view_cart", {});
+      const cart = await run(user, "view_cart", {});
       check(cart.items.length, "Choose a restaurant by adding a dish first");
       const key = secret(),
         expires = Date.now() + 1800000;
-      db.prepare("INSERT OR REPLACE INTO invites VALUES(?,?,?,?)").run(
-        digest(key),
-        user,
-        cart.items[0].restaurant_id,
-        expires,
-      );
+      await db
+        .prepare(
+          "INSERT INTO twiggy_private.invites(code,owner,restaurant,expires) VALUES(?,?,?,?) ON CONFLICT(owner) DO UPDATE SET code=excluded.code, restaurant=excluded.restaurant, expires=excluded.expires",
+        )
+        .run(digest(key), user, cart.items[0].restaurant_id, expires);
       result = { key, expires };
     } else if (action === "stop") {
-      db.prepare("DELETE FROM invites WHERE owner=?").run(user);
+      await db
+        .prepare("SELECT id FROM twiggy_private.users WHERE id=? FOR UPDATE")
+        .get(user);
+      await db
+        .prepare("DELETE FROM twiggy_private.invites WHERE owner=?")
+        .run(user);
       result = { closed: true };
     } else {
       const key = z
         .string()
         .regex(/^[0-9a-f]{64}$/)
         .parse(args.key);
-      const invite = db
-        .prepare("SELECT * FROM invites WHERE code=? AND expires>?")
+      let invite = await db
+        .prepare(
+          "SELECT * FROM twiggy_private.invites WHERE code=? AND expires>?",
+        )
         .get(digest(key), Date.now());
       check(invite, "Invite expired or closed");
-      const guest = JSON.parse(
-        db.prepare("SELECT profile FROM users WHERE id=?").get(user).profile,
-      );
-      const menu = run(invite.owner, "get_menu", {
+      // Recheck the invitation under the same owner lock used by checkout/cart writes.
+      await db
+        .prepare("SELECT id FROM twiggy_private.users WHERE id=? FOR UPDATE")
+        .get(invite.owner);
+      invite = await db
+        .prepare(
+          "SELECT * FROM twiggy_private.invites WHERE code=? AND expires>?",
+        )
+        .get(digest(key), Date.now());
+      check(invite, "Invite expired or closed");
+      const guestRow = await db
+        .prepare("SELECT profile FROM twiggy_private.users WHERE id=?")
+        .get(user);
+      const guest = JSON.parse(guestRow.profile);
+      const menu = await run(invite.owner, "get_menu", {
         restaurant_id: invite.restaurant,
         diet: guest.diet,
         exclude_allergens: guest.allergens,
@@ -386,7 +411,7 @@ export function group(user, action, args) {
             menu.dishes.some((d) => d.dish_id === args.dish_id),
           "Unavailable group item",
         );
-        run(invite.owner, "add_to_cart", {
+        await run(invite.owner, "add_to_cart", {
           dish_id: args.dish_id,
           mode: "add",
           quantity: 1,
@@ -394,10 +419,6 @@ export function group(user, action, args) {
         result = { added: true };
       }
     }
-    db.exec("COMMIT");
     return result;
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
+  });
 }

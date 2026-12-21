@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in | Twiggy Genie</title>
+    <link rel="stylesheet" href="/auth.css" />
+    <script defer src="/auth.js"></script>
+  </head>
+  <body class="auth-page">
+    <main class="auth-box">
+      <section class="intro" aria-labelledby="brand">
+        <p class="label">THE FOOD ORDERING SIMULATOR</p>
+        <h1 id="brand">Twiggy <span>Genie</span></h1>
+        <p>
+          Tell Genie what you’re craving. Review your cart, then decide whether
+          to order.
+        </p>
+      </section>
+      <section class="auth-panel" aria-labelledby="auth-heading">
+        <nav aria-label="Account">
+          <a href="/login" id="login-tab">Log in</a>
+          <a href="/signup" id="signup-tab">Sign up</a>
+        </nav>
+        <h2 id="auth-heading">Log in</h2>
+        <form id="auth-form" method="post" action="/api/web/login">
+          <label for="auth-email">Email address</label>
+          <input
+            id="auth-email"
+            name="email"
+            type="email"
+            autocomplete="email"
+            required
+            maxlength="250"
+          />
+          <label for="auth-password">Password</label>
+          <input
+            id="auth-password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+            minlength="8"
+            maxlength="100"
+          />
+          <p class="hint" id="password-hint" hidden>
+            Use at least 8 characters. Please use a test password for this demo.
+          </p>
+          <p id="auth-error" role="alert"></p>
+          <button class="primary" id="auth-submit" type="submit">Log in</button>
+        </form>
+        <a class="secondary google" id="google-login" href="/auth/google" hidden
+          >Continue with Google</a
+        >
+        <button id="guest" class="secondary" type="button">
+          Try as a guest
+        </button>
+        <p class="hint">
+          No real orders or payments. Demo sessions and orders may reset when
+          the host restarts.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

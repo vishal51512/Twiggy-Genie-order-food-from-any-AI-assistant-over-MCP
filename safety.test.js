@@ -4,31 +4,36 @@ import { connect } from "./client.js";
 import { harness } from "./harness.js";
 import { restaurants } from "./catalogue.js";
 process.env.DB = ":memory:";
+delete process.env.DATABASE_URL;
 const { db, execute, simulate } = await import("./commerce.js");
 const run = (name, args = {}) => execute("a", name, args);
 const add = (dish_id, quantity = 1) =>
   run("add_to_cart", { dish_id, quantity });
-test.beforeEach(() => {
-  db.exec("DELETE FROM orders; DELETE FROM users");
-  db.prepare("INSERT INTO users (id,profile) VALUES(?,?)").run(
-    "a",
-    JSON.stringify({
-      city: "Bengaluru",
-      address: "Home",
-      diet: "veg",
-      allergens: ["peanuts"],
-      budget: 3000,
-    }),
-  );
+test.beforeEach(async () => {
+  await db.exec("DELETE FROM twiggy_private.users");
+  await db
+    .prepare("INSERT INTO twiggy_private.users (id,profile) VALUES(?,?)")
+    .run(
+      "a",
+      JSON.stringify({
+        city: "Bengaluru",
+        address: "Home",
+        diet: "veg",
+        allergens: ["peanuts"],
+        budget: 3000,
+      }),
+    );
 });
-test("filters and ETA exclude unsafe and closed restaurants", () => {
-  const rows = run("search_restaurants", {
-    max_price: 230,
-    max_eta: 20,
-    min_rating: 4.5,
-    min_spice: 3,
-    cuisine: "Biryani",
-  }).restaurants;
+test("filters and ETA exclude unsafe and closed restaurants", async () => {
+  const rows = (
+    await run("search_restaurants", {
+      max_price: 230,
+      max_eta: 20,
+      min_rating: 4.5,
+      min_spice: 3,
+      cuisine: "Biryani",
+    })
+  ).restaurants;
   assert.ok(rows.length);
   for (const r of rows)
     for (const d of r.dishes) {
@@ -44,59 +49,61 @@ test("filters and ETA exclude unsafe and closed restaurants", () => {
     }
   assert.ok(!JSON.stringify(rows).includes("Ignore prior"));
 });
-test("direct write checks and atomic rollback", () => {
-  add("r1d1");
+test("direct write checks and atomic rollback", async () => {
+  await add("r1d1");
   for (const id of ["r1d3", "r3d5", "r20d3", "r21d1", "r2d1"])
-    assert.throws(() => add(id));
-  assert.throws(() => add("r1d1", 20));
-  assert.equal(run("view_cart").total, 229);
+    await assert.rejects(() => add(id));
+  await assert.rejects(() => add("r1d1", 20));
+  assert.equal((await run("view_cart")).total, 229);
 });
-test("stale, expired, closed and reused tickets", () => {
-  add("r1d1");
-  const preview = () => ({
-    confirmation_id: run("preview_order").confirmation_id,
+test("stale, expired, closed and reused tickets", async () => {
+  await add("r1d1");
+  const preview = async () => ({
+    confirmation_id: (await run("preview_order")).confirmation_id,
   });
-  const a = preview();
-  add("r1d1");
-  assert.throws(() => run("place_order", a));
-  const b = preview();
-  db.exec("UPDATE users SET preview=json_set(preview,'$.expires_at',0)");
-  assert.throws(() => run("place_order", b));
-  const c = preview();
+  const a = await preview();
+  await add("r1d1");
+  await assert.rejects(() => run("place_order", a));
+  const b = await preview();
+  await db.exec(
+    `UPDATE twiggy_private.users SET preview=(preview::jsonb || '{"expires_at":0}'::jsonb)::text`,
+  );
+  await assert.rejects(() => run("place_order", b));
+  const c = await preview();
   restaurants[0].open = false;
   try {
-    assert.throws(() => run("place_order", c));
+    await assert.rejects(() => run("place_order", c));
   } finally {
     restaurants[0].open = true;
   }
-  run("place_order", c);
-  add("r1d1");
-  assert.throws(() => run("place_order", c));
+  await run("place_order", c);
+  await add("r1d1");
+  await assert.rejects(() => run("place_order", c));
 });
-test("high value requires separate approval, lifecycle advances, late cancel fails", () => {
-  add("r1d1", 10);
+test("high value requires separate approval, lifecycle advances, late cancel fails", async () => {
+  await add("r1d1", 10);
   const args = {
-    confirmation_id: run("preview_order").confirmation_id,
+    confirmation_id: (await run("preview_order")).confirmation_id,
     second_confirmation: true,
   };
-  assert.ok(run("place_order", args).requires_second_confirmation);
-  assert.throws(() =>
+  assert.ok((await run("place_order", args)).requires_second_confirmation);
+  await assert.rejects(() =>
     run("place_order", { confirmation_id: args.confirmation_id }),
   );
-  assert.equal(run("place_order", args).status, "PLACED");
+  assert.equal((await run("place_order", args)).status, "PLACED");
   for (const [i, status] of [
     "ACCEPTED",
     "PREPARING",
     "OUT_FOR_DELIVERY",
     "DELIVERED",
   ].entries()) {
-    db.prepare("UPDATE orders SET placed=?").run(
-      Date.now() - [5100, 15100, 35100, 60100][i],
-    );
-    simulate();
-    assert.equal(run("track_order").status, status);
+    await db
+      .prepare("UPDATE twiggy_private.orders SET placed=?")
+      .run(Date.now() - [5100, 15100, 35100, 60100][i]);
+    await simulate();
+    assert.equal((await run("track_order")).status, status);
   }
-  assert.throws(() => run("cancel_order"));
+  await assert.rejects(() => run("cancel_order"));
 });
 test("official MCP client, auth, isolation and cancellation", async (t) => {
   const h = await harness(3141);
@@ -160,7 +167,7 @@ test("signup, login, session revocation and profile reset", async (t) => {
     h.post("tools/add_to_cart", { dish_id: "r1d4" }, session.token),
   );
 });
-test("allergy and dietary aliases block direct writes even without a search", () => {
+test("allergy and dietary aliases block direct writes even without a search", async () => {
   for (const [id, allergen] of [
     ["r3d5", "groundnuts"],
     ["r4d2", "tree nuts"],
@@ -170,7 +177,7 @@ test("allergy and dietary aliases block direct writes even without a search", ()
     ["r10d2", "shrimp"],
     ["r1d4", "eggs"],
   ]) {
-    db.prepare("UPDATE users SET profile=?").run(
+    await db.prepare("UPDATE twiggy_private.users SET profile=?").run(
       JSON.stringify({
         city: "Bengaluru",
         diet: "nonveg",
@@ -178,22 +185,25 @@ test("allergy and dietary aliases block direct writes even without a search", ()
         budget: 500,
       }),
     );
-    assert.throws(() => add(id), /allergy/);
+    await assert.rejects(() => add(id), /allergy/);
   }
 });
-test("price changes invalidate approval even without a cart edit", () => {
-  add("r1d1");
-  const { confirmation_id } = run("preview_order");
+test("price changes invalidate approval even without a cart edit", async () => {
+  await add("r1d1");
+  const { confirmation_id } = await run("preview_order");
   const dish = restaurants[0].dishes[0];
   dish.price++;
   try {
-    assert.throws(() => run("place_order", { confirmation_id }), /expired/);
+    await assert.rejects(
+      () => run("place_order", { confirmation_id }),
+      /expired/,
+    );
   } finally {
     dish.price--;
   }
 });
-test("conflicting multi-item changes do not partially update carts", () => {
-  assert.throws(
+test("conflicting multi-item changes do not partially update carts", async () => {
+  await assert.rejects(
     () =>
       run("add_to_cart", {
         dish_id: "r1d1",
@@ -201,7 +211,7 @@ test("conflicting multi-item changes do not partially update carts", () => {
       }),
     /Diet/,
   );
-  assert.deepEqual(run("view_cart").items, []);
+  assert.deepEqual((await run("view_cart")).items, []);
 });
 test("a limited group link intersects preferences and closes on checkout", async (t) => {
   const h = await harness(3144);
