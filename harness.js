@@ -2,13 +2,28 @@ import { spawn } from "node:child_process";
 
 export async function harness(port, env = {}) {
   // Never send tests to the configured database or provider accidentally.
-  const { DATABASE_URL, GENIE_API_KEY, GROQ_API_KEY, ...isolated } =
-    process.env;
+  const isolated = { ...process.env };
+  for (const name of [
+    "DATABASE_URL",
+    "POSTGRES_URL",
+    "SUPABASE_CA_CERT",
+    "VERCEL",
+    "RENDER",
+    "GENIE_API_KEY",
+    "GROQ_API_KEY",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "TWIGGY_PUBLIC_ORIGIN",
+    "RENDER_EXTERNAL_URL",
+  ])
+    delete isolated[name];
   const server = spawn(process.execPath, ["server.js"], {
-    env: { ...isolated, PORT: port, DB: ":memory:", FAST: "1", ...env },
+    env: { ...isolated, ...env, PORT: port, DB: ":memory:", FAST: "1" },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  process.on("exit", () => server.kill());
+  const stop = () => server.kill();
+  process.once("exit", stop);
+  server.once("exit", () => process.off("exit", stop));
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.once("exit", (code) =>
@@ -36,5 +51,5 @@ export async function harness(port, env = {}) {
   }
   const token = async (p = {}) =>
     (await post("eval/token", { city: "Bengaluru", diet: "veg", ...p })).token;
-  return { base, post, token, stop: () => server.kill() };
+  return { base, post, token, stop };
 }
