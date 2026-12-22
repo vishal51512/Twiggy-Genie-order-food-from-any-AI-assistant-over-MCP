@@ -198,21 +198,15 @@ test("Groq restaurant ranking cannot invent or duplicate catalogue IDs", async (
   t.mock.method(globalThis, "fetch", async (url, req) => {
     assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
     const body = JSON.parse(req.body);
-    assert.equal(body.tool_choice.function.name, "rank_restaurants");
+    assert.equal(body.response_format.type, "json_schema");
+    assert.equal(body.tools, undefined);
     return Response.json({
       choices: [
         {
           message: {
-            tool_calls: [
-              {
-                function: {
-                  name: "rank_restaurants",
-                  arguments: JSON.stringify({
-                    restaurant_ids: ["invented", "r2", "r2"],
-                  }),
-                },
-              },
-            ],
+            content: JSON.stringify({
+              restaurant_ids: ["invented", "r2", "r2"],
+            }),
           },
         },
       ],
