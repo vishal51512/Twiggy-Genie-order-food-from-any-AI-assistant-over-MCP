@@ -200,12 +200,18 @@ test("Groq restaurant ranking cannot invent or duplicate catalogue IDs", async (
     const body = JSON.parse(req.body);
     assert.equal(body.response_format.type, "json_schema");
     assert.equal(body.tools, undefined);
+    assert.deepEqual(
+      body.response_format.json_schema.schema.properties.first.enum,
+      ["r0", "r1", "r2", "r3"],
+    );
     return Response.json({
       choices: [
         {
           message: {
             content: JSON.stringify({
-              restaurant_ids: ["invented", "r2", "r2"],
+              first: "invented",
+              second: "r2",
+              third: "r2",
             }),
           },
         },

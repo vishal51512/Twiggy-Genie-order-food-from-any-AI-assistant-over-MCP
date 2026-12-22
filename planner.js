@@ -102,6 +102,10 @@ async function askModel(
       : process.env.GENIE_MODEL || "gpt-4.1-mini";
     const rankViaJson = groq && name === "rank_restaurants";
     const oss = /^openai\/gpt-oss-(?:20b|120b)$/.test(model);
+    const candidateIds = rankViaJson
+      ? JSON.parse(text).candidates.map((c) => c.restaurant_id)
+      : [];
+    const choice = { type: "string", enum: candidateIds };
     const outputFormat = rankViaJson
       ? oss
         ? {
@@ -112,9 +116,11 @@ async function askModel(
               schema: {
                 type: "object",
                 properties: {
-                  restaurant_ids: { type: "array", items: { type: "string" } },
+                  first: choice,
+                  second: choice,
+                  third: choice,
                 },
-                required: ["restaurant_ids"],
+                required: ["first", "second", "third"],
                 additionalProperties: false,
               },
             },
@@ -154,7 +160,9 @@ async function askModel(
               content:
                 instructions +
                 (rankViaJson
-                  ? ' Return a JSON object: {"restaurant_ids":["candidate_id1","candidate_id2","candidate_id3"]}.'
+                  ? oss
+                    ? " Return JSON fields first, second and third containing exact candidate IDs in descending preference. Repeat the last valid ID if fewer than three candidates."
+                    : " Return a JSON object containing restaurant_ids, an array of up to three exact IDs from the submitted candidates."
                   : ""),
             },
             { role: "user", content: text },
@@ -177,9 +185,14 @@ async function askModel(
     const fn = choices?.[0]?.message?.tool_calls?.[0]?.function;
     if (!rankViaJson && fn?.name !== tool.name) return null;
     try {
-      return schema.parse(
-        JSON.parse(rankViaJson ? choices?.[0]?.message?.content : fn.arguments),
+      const parsed = JSON.parse(
+        rankViaJson ? choices?.[0]?.message?.content : fn.arguments,
       );
+      if (rankViaJson && oss)
+        return schema.parse({
+          restaurant_ids: [parsed.first, parsed.second, parsed.third],
+        });
+      return schema.parse(parsed);
     } catch {
       return null;
     }
