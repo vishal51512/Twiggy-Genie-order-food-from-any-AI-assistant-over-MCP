@@ -517,3 +517,62 @@ test("a new allergy blocks quantity changes before the cart is written", async (
     1,
   );
 });
+
+test("restaurant discovery, selection, menu and explicit add stay grounded", async (t) => {
+  const h = await harness(3181);
+  t.after(h.stop);
+  const token = await h.token({ budget: 500, allergens: ["peanut"] });
+  const send = (message) => h.post("chat", { message }, token);
+  const found = await send("Recommend restaurants under ₹500");
+  const restaurants = found.find((e) => e.restaurants)?.restaurants;
+  assert.ok(restaurants?.length >= 2);
+  assert.ok(restaurants.every((r) => r.dishes.every((d) => d.price < 500)));
+  assert.ok(!found.some((e) => e.preview || e.order || e.error));
+  assert.equal((await h.post("tools/view_cart", {}, token)).total, 0);
+  const selected = await send("Show menu " + restaurants[0].restaurant_id);
+  const menu = selected.find((e) => e.restaurantMenu)?.restaurantMenu;
+  assert.equal(menu.restaurant_id, restaurants[0].restaurant_id);
+  assert.ok(
+    menu.dishes.length &&
+      menu.dishes.every(
+        (d) => d.veg && d.price < 500 && !d.allergens.includes("peanut"),
+      ),
+  );
+  assert.equal((await h.post("tools/view_cart", {}, token)).total, 0);
+  const dish = menu.dishes[0];
+  const picked = await send("Add dish " + dish.dish_id);
+  assert.equal(
+    picked.find((e) => e.preview)?.preview.items[0].dish_id,
+    dish.dish_id,
+  );
+  assert.ok(!picked.some((e) => e.order || e.error));
+  const menuAgain = await send("Show menu");
+  assert.equal(
+    menuAgain.find((e) => e.restaurantMenu)?.restaurantMenu.restaurant_id,
+    menu.restaurant_id,
+  );
+  const mismatch = await send("Show menu " + restaurants[1].restaurant_id);
+  assert.ok(!mismatch.some((e) => e.restaurantMenu || e.order || e.error));
+  assert.equal(
+    (await h.post("tools/view_cart", {}, token)).items[0].dish_id,
+    dish.dish_id,
+  );
+});
+
+test("restaurant ordinal opens menu without ordering, unknown IDs cannot add", async (t) => {
+  const h = await harness(3182);
+  t.after(h.stop);
+  const token = await h.token({ budget: 500 });
+  const send = (message) => h.post("chat", { message }, token);
+  const found = await send("Find restaurants");
+  const list = found.find((e) => e.restaurants)?.restaurants;
+  assert.ok(list?.length >= 2);
+  const selected = await send("second");
+  assert.equal(
+    selected.find((e) => e.restaurantMenu)?.restaurantMenu.restaurant_id,
+    list[1].restaurant_id,
+  );
+  const result = await send("Add dish invalid");
+  assert.ok(!result.some((e) => e.preview || e.order));
+  assert.equal((await h.post("tools/view_cart", {}, token)).total, 0);
+});

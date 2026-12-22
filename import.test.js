@@ -177,3 +177,61 @@ test("Groq classifies cravings with labels, not a cart or checkout tool", async 
     { taste: "sweet", style: "traditional", clarify: false },
   );
 });
+
+test("Groq restaurant ranking cannot invent or duplicate catalogue IDs", async (t) => {
+  const previous = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = "dummy-test-key";
+  t.after(() => {
+    if (previous == null) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = previous;
+  });
+  const { chat } = await import("./agent.js");
+  const candidates = Array.from({ length: 4 }, (_, i) => ({
+    restaurant_id: "r" + i,
+    name: "Restaurant " + i,
+    city: "Bengaluru",
+    cuisine: "Indian",
+    rating: 5 - i / 10,
+    open: true,
+    dishes: [{ name: "Dosa", price: 100, eta: 10 }],
+  }));
+  t.mock.method(globalThis, "fetch", async (url, req) => {
+    assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
+    const body = JSON.parse(req.body);
+    assert.equal(body.tool_choice.function.name, "rank_restaurants");
+    return Response.json({
+      choices: [
+        {
+          message: {
+            tool_calls: [
+              {
+                function: {
+                  name: "rank_restaurants",
+                  arguments: JSON.stringify({
+                    restaurant_ids: ["invented", "r2", "r2"],
+                  }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+  });
+  const events = [];
+  const call = async (name) => {
+    if (name === "view_cart") return { total: 0, items: [] };
+    assert.equal(name, "search_restaurants");
+    return { restaurants: candidates };
+  };
+  await chat("Recommend restaurants", {}, call, (e) => events.push(e), {
+    budget: 500,
+    city: "Bengaluru",
+  });
+  const result = events.find((e) => e.restaurants);
+  assert.equal(result.restaurantRanking, "model-assisted");
+  assert.deepEqual(
+    result.restaurants.map((r) => r.restaurant_id),
+    ["r2", "r0", "r1"],
+  );
+});

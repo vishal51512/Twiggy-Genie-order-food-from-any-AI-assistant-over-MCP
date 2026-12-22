@@ -168,7 +168,7 @@ async function stream(r, fn) {
       if (l && !l.startsWith(":")) fn(JSON.parse(l.replace(/^data: /, "")));
   }
 }
-async function ask(message) {
+async function ask(message, displayMessage = message) {
   if (!message.trim() || busy) return;
   busy = true;
   $("send").disabled = true;
@@ -176,11 +176,11 @@ async function ask(message) {
   $("messages")
     .querySelectorAll("button")
     .forEach((b) => b.remove());
-  bubble(message, "bubble mine");
+  bubble(displayMessage, "bubble mine");
   $("prompt").value = "";
   const trace = bubble("Thinking…", "trace"),
     steps = [];
-  let answer, summary, options;
+  let answer, summary, options, restaurants, restaurantMenu, restaurantRanking;
   try {
     await stream(await api("chat", { message }), (e) => {
       if (e.tool) {
@@ -188,6 +188,9 @@ async function ask(message) {
         trace.textContent = "✦  " + steps.join("  →  ");
       }
       if (e.options) options = e.options;
+      if (e.restaurants) restaurants = e.restaurants;
+      if (e.restaurantRanking) restaurantRanking = e.restaurantRanking;
+      if (e.restaurantMenu) restaurantMenu = e.restaurantMenu;
       if (e.preview) {
         summary = bubble("", "summary");
         summary.innerHTML = receipt(e.preview);
@@ -216,6 +219,101 @@ async function ask(message) {
             .join("") +
           "</div>",
       );
+    if (restaurants && answer) {
+      const cards = document.createElement("div");
+      cards.className = "restaurant-results";
+      const label = document.createElement("small");
+      label.textContent =
+        restaurantRanking === "model-assisted"
+          ? "Genie AI-ranked restaurants"
+          : "Catalogue-ranked restaurants";
+      cards.append(label);
+      for (const r of restaurants) {
+        const card = document.createElement("article");
+        card.className = "restaurant-card";
+        const heading = document.createElement("h3");
+        heading.textContent = r.name;
+        const details = document.createElement("p");
+        details.textContent =
+          r.cuisine +
+          " · ★ " +
+          r.rating +
+          " · from ₹" +
+          Math.min(...r.dishes.map((d) => d.price)) +
+          " · " +
+          Math.min(...r.dishes.map((d) => d.eta)) +
+          " min";
+        const examples = document.createElement("small");
+        examples.textContent = r.dishes
+          .slice(0, 3)
+          .map((d) => d.name)
+          .join(" · ");
+        const button = document.createElement("button");
+        button.dataset.ask = "Show menu " + r.restaurant_id;
+        button.dataset.display = "Show menu at " + r.name;
+        button.textContent = "View menu";
+        button.setAttribute("aria-label", "View menu at " + r.name);
+        card.append(heading, details, examples, button);
+        cards.append(card);
+      }
+      answer.append(cards);
+    }
+    if (restaurantMenu && answer) {
+      const menu = document.createElement("div");
+      menu.className = "restaurant-results menu-results";
+      for (const d of restaurantMenu.dishes) {
+        const row = document.createElement("article");
+        row.className = "restaurant-card menu-item";
+        const info = document.createElement("div");
+        const heading = document.createElement("h3");
+        heading.textContent = d.name;
+        const details = document.createElement("p");
+        details.textContent =
+          "₹" +
+          d.price +
+          " · " +
+          d.eta +
+          " min · " +
+          (d.veg
+            ? d.jain
+              ? "Jain-friendly"
+              : "Veg"
+            : d.egg
+              ? "Egg"
+              : "Non-veg") +
+          " · Spice " +
+          d.spice +
+          "/5";
+        const allergens = document.createElement("small");
+        allergens.textContent = d.allergens.length
+          ? "Listed allergens: " + d.allergens.join(", ")
+          : "No listed allergens";
+        info.append(heading, details, allergens);
+        const button = document.createElement("button");
+        button.dataset.ask = "Add dish " + d.dish_id;
+        button.dataset.display = "Add " + d.name;
+        button.textContent = "+ Add";
+        button.setAttribute("aria-label", "Add " + d.name);
+        row.append(info, button);
+        menu.append(row);
+      }
+      answer.append(menu);
+    }
+    if (options && answer) {
+      const links = document.createElement("div");
+      links.className = "picks";
+      for (const d of options.filter(
+        (d, i, a) =>
+          a.findIndex((x) => x.restaurant_id === d.restaurant_id) === i,
+      )) {
+        const button = document.createElement("button");
+        button.dataset.ask = "Show menu " + d.restaurant_id;
+        button.dataset.display = "Show menu at " + d.restaurant;
+        button.textContent = "Menu · " + d.restaurant;
+        links.append(button);
+      }
+      answer.append(links);
+    }
     if (answer && (summary || answer.textContent.includes("yes again")))
       answer.insertAdjacentHTML(
         "beforeend",
@@ -506,7 +604,7 @@ window.addEventListener("pagehide", () => {
 });
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-ask]");
-  if (b) ask(b.dataset.ask);
+  if (b) ask(b.dataset.ask, b.dataset.display || b.dataset.ask);
 });
 $("composer").onsubmit = (e) => {
   e.preventDefault();

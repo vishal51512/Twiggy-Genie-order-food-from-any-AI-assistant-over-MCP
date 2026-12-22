@@ -1,5 +1,5 @@
 import { safe } from "./allergens.js";
-import { plan, planCraving } from "./planner.js";
+import { plan, planCraving, planRestaurants } from "./planner.js";
 import {
   inferCraving,
   inferMixedCraving,
@@ -148,11 +148,20 @@ export async function chat(message, s, call, emit, p) {
     .replaceAll("biryaniyan", "biryani")
     .trim()
     .replace(/[.!?]+$/, "");
-  const { pending, options, editRequest, craving: previousCraving } = s;
+  const {
+    pending,
+    options,
+    editRequest,
+    craving: previousCraving,
+    restaurantOptions,
+    menuOptions,
+  } = s;
   s.craving = null;
   s.editRequest = null;
   s.pending = null;
   s.options = null;
+  s.restaurantOptions = null;
+  s.menuOptions = null;
   if (
     /^(yes|yes please|yes,? place (it|the order|order)|haan|ha|confirm|go ahead)$/.test(
       t,
@@ -169,6 +178,7 @@ export async function chat(message, s, call, emit, p) {
       );
     }
     emit({ order: r });
+    s.selectedRestaurant = null;
     s.filters = {};
     s.waiting = false;
     return (
@@ -190,6 +200,7 @@ export async function chat(message, s, call, emit, p) {
     return o.restaurant + " · " + o.status.replaceAll("_", " ");
   }
   if (/^(reset chat|new chat)$/.test(t)) {
+    s.selectedRestaurant = null;
     s.filters = {};
     s.waiting = false;
     return "What are you craving?";
@@ -269,6 +280,193 @@ export async function chat(message, s, call, emit, p) {
   const ordinal = t.match(
     /^(?:add |get |order |i want )?(?:the )?(first|second|third|1|2|3)(?: one)?$/,
   )?.[1];
+  const restaurantOrdinal =
+    ordinal ||
+    t.match(
+      /^(?:select |choose )?(?:the )?(first|second|third|1|2|3)(?: restaurant)$/,
+    )?.[1];
+  const chosenRestaurant =
+    restaurantOptions && restaurantOrdinal
+      ? restaurantOptions[
+          ({ first: 1, second: 2, third: 3 }[restaurantOrdinal] ??
+            Number(restaurantOrdinal)) - 1
+        ]
+      : null;
+  const menuCommand = t.match(
+    /^(?:(?:show (?:me )?|view |open |browse )?(?:the )?)?menu(?: (?:of|for|at|from))?(?: (.+))?$/,
+  );
+  const chooseRestaurant = t.match(/^(?:select|choose|open) restaurant (.+)$/);
+  const restaurantRequest =
+    /\b(?:restaurants?|places to eat|food places)\b/.test(t) &&
+    !/\b(?:add|order|buy|remove|replace|swap|cancel)\b/.test(t);
+  const cartRestaurant = cart.items[0]?.restaurant_id;
+  const selected = () => cartRestaurant || s.selectedRestaurant;
+  const remainingBudget = () => Math.max(0, cap - cart.total);
+  const sort_by_restaurant = /cheap|lowest price/.test(t)
+    ? "price"
+    : /quick|fast|nearest/.test(t)
+      ? "eta"
+      : "rating";
+  const displayMenu = async (rid) => {
+    if (cartRestaurant && rid !== cartRestaurant)
+      return wait(
+        "Your cart is from another restaurant. Clear it before switching restaurants.",
+      );
+    let menu;
+    try {
+      menu = await call("get_menu", {
+        ...f,
+        max_price: remainingBudget(),
+        restaurant_id: rid,
+      });
+    } catch (e) {
+      if (e.message.includes("Restaurant unavailable"))
+        return wait(
+          "That restaurant is not available in your city. Try Browse restaurants.",
+        );
+      throw e;
+    }
+    if (!menu.open || !menu.dishes.length)
+      return wait(
+        "No available dishes at that restaurant match your current limits.",
+      );
+    s.selectedRestaurant = menu.restaurant_id;
+    s.menuOptions = menu.dishes.map((d) => ({
+      ...d,
+      restaurant: menu.name,
+      quantity: 1,
+    }));
+    emit({ restaurantMenu: { ...menu, dishes: s.menuOptions } });
+    return wait(
+      menu.name +
+        " · " +
+        menu.cuisine +
+        " · ★ " +
+        menu.rating +
+        "\nHere are " +
+        menu.dishes.length +
+        " available dishes within your dietary and budget limits. Select a dish to add it to your cart. Nothing has been added.",
+    );
+  };
+  if (chosenRestaurant) return displayMenu(chosenRestaurant.restaurant_id);
+  const namedSelection = restaurantOptions?.find(
+    (r) =>
+      r.name.toLowerCase() ===
+      t.replace(/^(?:select |choose |open |i want )/, ""),
+  );
+  if (namedSelection) return displayMenu(namedSelection.restaurant_id);
+  const addMenuDish = t.match(/^add dish ([a-z0-9_-]+)$/);
+  if (addMenuDish) {
+    const dish = menuOptions?.find(
+      (d) => d.dish_id.toLowerCase() === addMenuDish[1],
+    );
+    return dish
+      ? add([dish])
+      : "Please reopen the restaurant menu and select an available dish.";
+  }
+  if (menuCommand || chooseRestaurant) {
+    const target = (menuCommand?.[1] || chooseRestaurant?.[1] || "").trim();
+    if (!target && selected()) return displayMenu(selected());
+    if (target) {
+      const fromList = restaurantOptions?.find(
+        (r) =>
+          r.restaurant_id.toLowerCase() === target ||
+          r.name.toLowerCase() === target,
+      );
+      if (fromList) return displayMenu(fromList.restaurant_id);
+      // Resolve server-issued IDs or user-entered exact restaurant names only.
+      const matches = (
+        await call("search_restaurants", {
+          ...f,
+          max_price: remainingBudget(),
+        })
+      ).restaurants.filter(
+        (r) =>
+          r.restaurant_id.toLowerCase() === target ||
+          r.name.toLowerCase() === target,
+      );
+      if (matches.length === 1) return displayMenu(matches[0].restaurant_id);
+      if (matches.length === 0)
+        return wait(
+          "I couldn't find an available restaurant with that name and your current limits. Browse restaurants to choose one.",
+        );
+    }
+  }
+  if (restaurantRequest || menuCommand || chooseRestaurant) {
+    if (cartRestaurant) return displayMenu(cartRestaurant);
+    s.selectedRestaurant = null;
+    const words = keywords(t).filter(
+      (word) => !["healthy", "family"].includes(word),
+    );
+    const desertOnly =
+      /\b(?:sweet|dessert|mithai)\b/.test(t) &&
+      !/\b(?:spicy|savory|savoury)\b/.test(t);
+    const results = (
+      await call("search_restaurants", {
+        ...f,
+        max_price: remainingBudget(),
+        sort_by: sort_by_restaurant,
+        ...(words.length ? { query: words.join(" ") } : {}),
+        ...(desertOnly ? { taste: "sweet" } : {}),
+      })
+    ).restaurants.filter((r) => r.open && r.dishes.length);
+    if (!results.length)
+      return wait(
+        "No restaurants match those limits in your city. Try a different cuisine or budget.",
+      );
+    const best = (r) => Math.min(...r.dishes.map((d) => d.price));
+    const eta = (r) => Math.min(...r.dishes.map((d) => d.eta));
+    results.sort((a, b) =>
+      sort_by_restaurant === "price"
+        ? best(a) - best(b)
+        : sort_by_restaurant === "eta"
+          ? eta(a) - eta(b)
+          : b.rating - a.rating || eta(a) - eta(b),
+    );
+    const shortlist = results.slice(0, 10).map((r) => ({
+      restaurant_id: r.restaurant_id,
+      name: r.name,
+      cuisine: r.cuisine,
+      rating: r.rating,
+      dishes: r.dishes.map((d) => ({
+        name: d.name,
+        price: d.price,
+        eta: d.eta,
+      })),
+    }));
+    const ranked = await planRestaurants(message, shortlist, emit);
+    // Fall back to deterministic ranking if the model returns unknown IDs or fails.
+    const available = new Map(shortlist.map((r) => [r.restaurant_id, r]));
+    const ids = ranked?.restaurant_ids || [];
+    const valid = [...new Set(ids)].filter((id) => available.has(id));
+    const chosen = [
+      ...valid,
+      ...shortlist
+        .map((r) => r.restaurant_id)
+        .filter((id) => !valid.includes(id)),
+    ]
+      .slice(0, 3)
+      .map((id) => available.get(id));
+    s.restaurantOptions = chosen;
+    emit({
+      restaurants: chosen,
+      restaurantRanking: valid.length ? "model-assisted" : "catalogue",
+    });
+    return wait(
+      "Here are restaurants matching your request in " +
+        p.city +
+        ". " +
+        chosen.map((r) => r.name + " (" + r.cuisine + ")").join("; ") +
+        ". Choose a restaurant to browse its menu. Nothing has been added.",
+    );
+  }
+  if (menuOptions && ordinal) {
+    const chosen =
+      menuOptions[
+        ({ first: 1, second: 2, third: 3 }[ordinal] ?? Number(ordinal)) - 1
+      ];
+    return chosen ? add([chosen]) : "Which listed item would you like?";
+  }
   if (options && ordinal) {
     const chosen =
       options[
@@ -376,7 +574,7 @@ export async function chat(message, s, call, emit, p) {
     if (mixedCraving.labels.includes("spicy")) delete f.min_spice;
     const filter = { ...f, max_price: cap - cart.total, sort_by };
     if (mixedCraving.desserts) filter.taste = "sweet";
-    const rid = cart.items[0]?.restaurant_id;
+    const rid = selected();
     const results = rid
       ? [await call("get_menu", { ...filter, restaurant_id: rid })]
       : (await call("search_restaurants", filter)).restaurants;
@@ -453,7 +651,7 @@ export async function chat(message, s, call, emit, p) {
         ? "eta"
         : "rating";
     const filter = { ...f, taste, max_price: remaining, sort_by };
-    const rid = cart.items[0]?.restaurant_id;
+    const rid = selected();
     const results = rid
       ? [await call("get_menu", { ...filter, restaurant_id: rid })]
       : (await call("search_restaurants", filter)).restaurants;
@@ -589,7 +787,10 @@ export async function chat(message, s, call, emit, p) {
             : b.rating - a.rating),
     );
   };
-  const choices = await find(requests[0], cart.items[0]?.restaurant_id);
+  const choices = await find(
+    requests[0],
+    cartRestaurant || (!restaurantName && s.selectedRestaurant) || undefined,
+  );
   if (!choices.length)
     return wait(
       restaurantName
@@ -626,7 +827,10 @@ export async function chat(message, s, call, emit, p) {
   // searched once. The cheapest combination establishes budget feasibility.
   const groups = [choices];
   for (const request of requests.slice(1)) {
-    const matches = await find(request, cart.items[0]?.restaurant_id);
+    const matches = await find(
+      request,
+      cartRestaurant || (!restaurantName && s.selectedRestaurant) || undefined,
+    );
     if (!matches.length) return wait(noMatch);
     groups.push(matches);
   }

@@ -157,3 +157,15 @@ docker run --rm -p 3000:3000 -v twiggy-data:/data twiggy-genie
 ```
 
 The simulator is intended for demos. Login and guest provisioning have IP rate limits. Before production use add broader abuse protection, token rotation, backups and monitoring. See [ARCHITECTURE.md](ARCHITECTURE.md) for the trust boundaries and limitations.
+
+### Browse restaurants and menus
+
+Use **Browse restaurants**, or ask “Recommend restaurants under ₹300”, to see
+open restaurants with matching dishes in your city. When configured, Groq
+ranks a shortlist of already filtered catalogue restaurants; if it fails,
+Genie uses the catalogue's deterministic ranking. The model can choose only
+valid candidate IDs, never add an item or authorize checkout. **View menu**
+opens dishes that fit your diet, allergens and remaining budget. Pick **Add**
+on an item (or ask Genie for a dish at the selected restaurant), then review
+and explicitly confirm the simulated order. Browse and menu selection alone
+never change your cart.

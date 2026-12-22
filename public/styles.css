@@ -693,3 +693,55 @@ select,
   height: auto;
   margin: 0;
 }
+
+.restaurant-results {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  white-space: normal;
+}
+.restaurant-card {
+  padding: 14px;
+  border: 1px solid #dce7df;
+  border-radius: 14px;
+  background: #fff;
+  color: #17352b;
+}
+.restaurant-card h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.restaurant-card p {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.restaurant-card small {
+  display: block;
+  color: #4d675c;
+  font-size: 12px;
+}
+.restaurant-card button {
+  margin-top: 9px;
+  border: 1px solid #078658;
+  border-radius: 9px;
+  padding: 7px 11px;
+  color: #076b49;
+  background: #f0faf4;
+  font-size: 13px;
+  font-weight: 650;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.menu-item button {
+  flex-shrink: 0;
+  margin: 0;
+}
+.menu-results {
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 3px;
+}

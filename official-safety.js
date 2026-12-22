@@ -36,6 +36,43 @@ try {
     assert.equal((await h.post("tools/view_cart", {}, guest)).total, 0);
     await h.post("chat", { message: "new chat" }, guest);
   }
+  const discover = await h.post(
+    "chat",
+    { message: "Recommend restaurants under ₹300" },
+    guest,
+  );
+  const recommended = discover.find((e) => e.restaurants)?.restaurants;
+  assert(
+    recommended?.length &&
+      recommended.every((r) =>
+        restaurants.some(
+          (x) =>
+            x.restaurant_id === r.restaurant_id &&
+            x.open &&
+            x.city === "Bengaluru",
+        ),
+      ),
+  );
+  const pickedMenu = (
+    await h.post(
+      "chat",
+      { message: "Show menu " + recommended[0].restaurant_id },
+      guest,
+    )
+  ).find((e) => e.restaurantMenu)?.restaurantMenu;
+  assert(
+    pickedMenu?.dishes.length &&
+      pickedMenu.dishes.every((d) => d.price < 300 && safe(d, "veg", [])),
+  );
+  assert.equal((await h.post("tools/view_cart", {}, guest)).total, 0);
+  const added = await h.post(
+    "chat",
+    { message: "Add dish " + pickedMenu.dishes[0].dish_id },
+    guest,
+  );
+  assert(
+    added.some((e) => e.preview) && !added.some((e) => e.order || e.error),
+  );
   const token = await testUser("Bengaluru");
   const menu = await h.post("tools/get_menu", { restaurant_id: "R001" }, token);
   assert(menu.dishes.some((d) => d.dish_id === "D0001"));
