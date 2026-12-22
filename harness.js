@@ -2,8 +2,14 @@ import { spawn } from "node:child_process";
 
 export async function harness(port, env = {}) {
   // Never send tests to the configured database or provider accidentally.
-  const { DATABASE_URL, GENIE_API_KEY, GROQ_API_KEY, ...isolated } =
-    process.env;
+  const {
+    DATABASE_URL,
+    POSTGRES_URL,
+    GENIE_API_KEY,
+    GROQ_API_KEY,
+    TWIGGY_CATALOGUE_DB,
+    ...isolated
+  } = process.env;
   const server = spawn(process.execPath, ["server.js"], {
     env: { ...isolated, PORT: port, DB: ":memory:", FAST: "1", ...env },
     stdio: ["ignore", "pipe", "inherit"],

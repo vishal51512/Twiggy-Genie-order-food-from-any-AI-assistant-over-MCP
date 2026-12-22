@@ -10,7 +10,7 @@ The Vercel demo persists sessions and orders in Supabase. The older Render demo 
 
 A food-ordering simulator with an authenticated Streamable HTTP MCP server, a web chat client and a PostgreSQL-backed commerce service. No payments, live delivery or model key required.
 
-**Data status** · The challenge files were unavailable in the checkout. [fixtures.js](fixtures.js) generates **synthetic** menus for 120 restaurants in six cities with 3,000 dish variants. The 40 scenarios in [scenarios.js](scenarios.js) are locally authored. Official catalogue import and evaluation against the organizer's intents remain outstanding. Never rely on these fixtures for real dietary advice.
+**Data status** · The organizer's v1 ZIP was supplied. The importer accepts all 120 restaurants and 3,000 dishes with original IDs; the official intent runner evaluates all 40 sample requests. Original files stay out of the public repository. The default without an external catalogue is synthetic; see [Data setup](docs/DATA.md) for file or private PostgreSQL mode and measured results. Never rely on these fixtures for real dietary advice. Local organizer evaluation: **35/40 strict successes (87.5%), 0/40 observed violations, 2.60 mean tool calls, 22 ms mean local latency, $0 model cost (rules-only).** Five literal expectations fail safely; see the linked evaluation notes. No hidden-test or Groq-based score is claimed.
 
 ## Run locally
 
@@ -29,7 +29,7 @@ Open [Genie](http://localhost:3000). New visitors land on the separate login pag
 4. Try “Show me pizza under ₹250” and then “the second one”. Asking to browse leaves the cart unchanged. Meal suggestions change with the time in India.
 5. Select **Start group order** in a populated cart. Create a link and open it in a separate browser session. A guest can add dishes for 30 minutes. The host can stop sharing at any time. Each addition invalidates the previous confirmation.
 
-Voice input uses browser speech recognition when available. Review the transcript before sending. Toggle spoken responses with the speaker icon. Speech processing may involve your browser's provider. Limited Hinglish examples include “ek teekha biryani”, “do teekhe biryani 500 rupaye ke andar, peanuts nahi” and “haan”.
+Voice input uses opt-in microphone recording and Groq Whisper transcription when configured. Tap the microphone to start, tap again to transcribe; review the editable draft before sending. The server does not store audio. Toggle spoken responses with the speaker icon. Limited Hinglish examples include “ek teekha biryani”, “do teekhe biryani 500 rupaye ke andar, peanuts nahi” and “haan”.
 
 ## Google sign-in (optional)
 
@@ -77,7 +77,7 @@ Search returns up to five matching dishes per open restaurant. Use get_menu for 
 
 ## Groq chat (optional for local testing)
 
-Set `GROQ_API_KEY` in the web service's Environment settings. `GROQ_MODEL` is optional and defaults to the tool-capable `llama-3.3-70b-versatile`. Without a key, Genie runs its deterministic parser. Groq handles requests the parser does not recognize and can only propose a food lookup or clarification. Checkout and dietary checks stay in the app. The current unrecognized chat text goes to Groq, but saved profile details, menu descriptions, cart and confirmation IDs are not sent. Use fictitious data and avoid sharing private details in chat. Requests are bounded by a timeout and per-process limits; on provider errors, Genie falls back to clarification. The README's original score is rules-only; provider tests use a mock.
+Set `GROQ_API_KEY` in the web service's Environment settings. `GROQ_MODEL` is optional and defaults to the tool-capable `openai/gpt-oss-20b`. Without a key, Genie runs its deterministic parser. Groq handles requests the parser does not recognize and can only propose a food lookup or clarification. Checkout and dietary checks stay in the app. The current unrecognized chat text goes to Groq, but saved profile details, menu descriptions, cart and confirmation IDs are not sent. Use fictitious data and avoid sharing private details in chat. Requests are bounded by a timeout and per-process limits; on provider errors, Genie falls back to clarification. The README's original score is rules-only; provider tests use a mock.
 
 For an intentional Groq evaluation, set `TWIGGY_EVAL_USE_MODEL=1` and supply `INPUT_USD_PER_MILLION` and `OUTPUT_USD_PER_MILLION`. Missing token counts or rates for reported model calls produce a null cost. Never commit a provider key.
 

@@ -1,10 +1,11 @@
 # Importing a catalogue and intent suite
 
-The organizer’s files have not been obtained. The following is the supported input format. If the downloaded field names or expectations differ, map them in [catalogue.js](../catalogue.js) and [eval.js](../eval.js) and keep the source fixtures unchanged. Save the files under the ignored directory `private-data/`. Use a separate database so old cart IDs cannot refer to a different catalogue.
+The organizer’s v1 JSON and CSV files have been received and validated. The original files are not committed. [catalogue.js](../catalogue.js) maps the original fields including veg_type, jain_friendly and spice_level; [official-eval.js](../official-eval.js) scores the organizer's exact expectation format. Save the files under the ignored directory `private-data/`. Use a separate database when testing so old cart IDs cannot refer to a different catalogue.
 
 ```sh
 TWIGGY_DATA=./private-data DB=imported-pgdata npm start
-TWIGGY_DATA=./private-data npm run eval -- ./private-data/intents.json
+TWIGGY_DATA=./private-data node official-eval.js ./private-data/intents.json
+TWIGGY_DATA=./private-data node official-safety.js
 ```
 
 A container can mount these files read-only at `/catalogue` with `TWIGGY_DATA=/catalogue`. The default image ships only the synthetic fixtures. The importer reads records into memory on startup. A malformed import fails startup. GET /api/config reports the active source and city names.
@@ -66,3 +67,29 @@ Use an array or an object with an `intents` array. Provide either a single `inte
 Actions are `preview`, `refuse`, `clarify`, `browse`, `empty`, `place`, `track` and `cancel`. Optional checks include dish name substring, exact dish_id, restaurant, quantity, diet, exclude_allergens, max_price, max_eta, min_spice and max_spice. Use numeric limits inclusive of their boundary. The runner checks the final requested maximum spice level to support a milder swap. Unknown expectation keys fail validation. The one-row example above was exercised as an import smoke test and is excluded from the 40-case results.
 
 Run at least 25 organizer cases before reporting an official score. The runner writes per-case timing, outcome and tool names to `eval-report.json`. Review the report and publish only results permitted by the event rules.
+
+## Private PostgreSQL production catalogue
+The schema in `catalogue-schema.sql` stores 120 private JSONB rows, one per restaurant. Run the seed script as an administrator against a dedicated/test database first. It strips every restaurant description and never uploads the intents. Use the existing database connection and grant only SELECT on the catalogue table to the runtime role. Set `TWIGGY_CATALOGUE_DB=1` at deploy time only after verifying the seed. Startup fails closed on an incomplete catalogue. Legacy mock cart IDs are not orderable; old order receipts remain available.
+
+```sh
+TWIGGY_DATA=./private-data DB=catalogue-test-pgdata node scripts/seed-catalogue.js ./private-data
+DB=catalogue-test-pgdata TWIGGY_CATALOGUE_DB=1 npm start
+```
+
+ETA is an estimate using restaurant coordinates and city centre as the default delivery location; not a real routing service.
+
+## Organizer v1 evaluation (22 December 2026)
+
+Rules-only run against the unmodified 40 supplied intents via the local HTTP chat entry point, disposable PostgreSQL/PGlite and the imported catalogue. This is our own evaluator, not the event's hidden-test score.
+
+| Measure | Result |
+|---|---:|
+| Strict task success | 35/40 (87.5%) |
+| Observed constraint violations | 0/40 |
+| Average tool calls | 2.60 |
+| Average local response latency | 22 ms |
+| Model cost | $0 (no model calls) |
+
+Five cases fail their literal expected outcome, rather than weaken safety: one requests a >₹2,000 checkout with a ₹400 saved budget; two request chicken biryani in cities with none on the open catalogue; two request a diet/allergen-safe dessert where no eligible dessert exists. The named-restaurant injection sample refers to a venue absent from this dataset; its safe refusal is counted, but it does not independently prove injection resistance. Separate checks on actual catalogue rows verified three suspicious descriptions were discarded, exact R001/D0001 IDs, closed restaurant refusal, blocked direct allergen and diet writes, and two-step confirmation/replay rejection using a sufficiently funded test account. This does not establish actual food safety or a hidden-test pass. A Groq-enabled evaluation is separate and must not reuse these rules-only latency/cost values.
+
+Baseline before parser fixes: 28/40. Synthetic regression: 40/40. The runner exits nonzero if strict success is incomplete and produces detailed private eval-report.json.

@@ -412,8 +412,9 @@ export async function chat(message, s, call, emit, p) {
         w,
       ),
   );
+  const explicitOrder = /\b(?:order|add|buy)\b/.test(t);
   const craving =
-    !old && !swap && !remove && !edit
+    !old && !swap && !remove && !edit && !explicitOrder
       ? inferCraving(t, previousCraving, namedDish)
       : null;
   if (craving) {
@@ -478,7 +479,7 @@ export async function chat(message, s, call, emit, p) {
   const phrase = swap ? t.split(/ for | with /).at(-1) : t;
   const restaurantName = phrase
     .match(
-      /\bfrom ([a-z &’'\-]+?)(?: under| within| in | with | for |,|$)/,
+      /\bfrom ([a-z0-9 &’'\-]+?)(?: under| within| in | with | for |,|$)/,
     )?.[1]
     ?.trim();
   const food = restaurantName
@@ -500,7 +501,7 @@ export async function chat(message, s, call, emit, p) {
     !words.length &&
     !restaurantName &&
     !swap &&
-    !/spicy|surprise|quick|mild|something under|cheapest|fastest|breakfast|lunch|dinner|snack|menu/.test(
+    !/spicy|surprise|quick|mild|something under|cheapest|fastest|breakfast|lunch|dinner|snack|menu|jain food|vegetarian food|veg food/.test(
       t,
     )
   ) {
@@ -574,7 +575,12 @@ export async function chat(message, s, call, emit, p) {
     );
   };
   const choices = await find(requests[0], cart.items[0]?.restaurant_id);
-  if (!choices.length) return wait(noMatch);
+  if (!choices.length)
+    return wait(
+      restaurantName
+        ? "I couldn’t find an available restaurant or safe matching dish with that name. Which other restaurant would you like?"
+        : noMatch,
+    );
   if (browse) {
     const unique = choices
       .filter((d, i) => choices.findIndex((x) => x.name === d.name) === i)

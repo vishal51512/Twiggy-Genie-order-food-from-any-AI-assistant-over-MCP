@@ -85,7 +85,7 @@ async function askModel(text, emit, schema, name, description, instructions) {
         signal: AbortSignal.timeout(6000),
         body: JSON.stringify({
           model: groq
-            ? process.env.GROQ_MODEL || "llama-3.3-70b-versatile"
+            ? process.env.GROQ_MODEL || "openai/gpt-oss-20b"
             : process.env.GENIE_MODEL || "gpt-4.1-mini",
           temperature: 0,
           ...(groq ? { max_completion_tokens: 180 } : {}),

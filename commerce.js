@@ -258,6 +258,16 @@ async function run(user, name, a) {
     }
     return { ...JSON.parse(o.receipt), order_id: o.id, status: o.status };
   }
+  // Earlier demo carts reference synthetic IDs. Treat unavailable legacy items as
+  // empty until the next explicit cart write, retaining historical order receipts.
+  if (
+    name === "add_to_cart" ||
+    name === "view_cart" ||
+    name === "preview_order" ||
+    name === "place_order"
+  ) {
+    for (const id of Object.keys(lines)) if (!byId.has(id)) delete lines[id];
+  }
   if (name === "add_to_cart") {
     check(byId.has(a.dish_id), "Unknown dish");
     if (a.replace_id) {

@@ -87,6 +87,17 @@ export function loadCatalogue(dir) {
   const file = (key) =>
     join(dir, key + (existsSync(join(dir, key + ".json")) ? ".json" : ".csv"));
   const rows = readRows(file("restaurants"), "restaurants");
+  const menu = existsSync(file("dishes"))
+    ? readRows(file("dishes"), "dishes")
+    : rows.flatMap((r) =>
+        (r.dishes ?? r.menu ?? []).map((d) => ({
+          ...d,
+          restaurant_id: r.restaurant_id ?? r.id,
+        })),
+      );
+  return normalizeCatalogue(rows, menu);
+}
+export function normalizeCatalogue(rows, menu) {
   const all = new Map(),
     seen = new Set();
   for (const row of rows) {
@@ -106,21 +117,13 @@ export function loadCatalogue(dir) {
       dishes: [],
     });
   }
-  const menu = existsSync(file("dishes"))
-    ? readRows(file("dishes"), "dishes")
-    : rows.flatMap((r) =>
-        (r.dishes ?? r.menu ?? []).map((d) => ({
-          ...d,
-          restaurant_id: r.restaurant_id ?? r.id,
-        })),
-      );
   for (const d of menu) {
     const id = identifier.parse(d.dish_id ?? d.id);
     const r = all.get(identifier.parse(d.restaurant_id));
     if (!r || seen.has(id))
       throw Error("Duplicate dish or missing restaurant for " + id);
     seen.add(id);
-    const type = String(d.diet ?? d.type ?? "").toLowerCase();
+    const type = String(d.veg_type ?? d.diet ?? d.type ?? "").toLowerCase();
     const egg = flag(
       d.egg ?? d.contains_egg ?? ["egg", "eggetarian"].includes(type),
     );
@@ -166,8 +169,39 @@ export function loadCatalogue(dir) {
     throw Error("Missing menu data");
   return [...all.values()];
 }
-export const source = process.env.TWIGGY_DATA ? "imported" : "synthetic";
-export const restaurants = process.env.TWIGGY_DATA
-  ? loadCatalogue(process.env.TWIGGY_DATA)
-  : (await import("./fixtures.js")).restaurants;
+// Optional private PostgreSQL catalogue. The original organizer dataset and intents
+// never need to be committed to the public repository.
+export async function loadDatabaseCatalogue(db) {
+  const rows = await db
+    .prepare(
+      "SELECT restaurant_id,payload FROM twiggy_private.catalogue_v1 ORDER BY restaurant_id",
+    )
+    .all();
+  if (rows.length !== 120)
+    throw Error("Incomplete organizer catalogue: expected 120 restaurants");
+  const raw = rows.map(({ restaurant_id, payload }) => {
+    const parsed = typeof payload === "string" ? JSON.parse(payload) : payload;
+    if (parsed.restaurant?.id !== restaurant_id || parsed.dishes?.length !== 25)
+      throw Error("Invalid stored catalogue row " + restaurant_id);
+    return parsed;
+  });
+  const normalized = normalizeCatalogue(
+    raw.map((x) => x.restaurant),
+    raw.flatMap((x) => x.dishes),
+  );
+  if (normalized.flatMap((r) => r.dishes).length !== 3000)
+    throw Error("Incomplete organizer catalogue");
+  return normalized;
+}
+export const source = process.env.TWIGGY_DATA
+  ? "imported"
+  : process.env.TWIGGY_CATALOGUE_DB === "1"
+    ? "organizer-db"
+    : "synthetic";
+export const restaurants =
+  source === "imported"
+    ? loadCatalogue(process.env.TWIGGY_DATA)
+    : source === "organizer-db"
+      ? await loadDatabaseCatalogue((await import("./db.js")).db)
+      : (await import("./fixtures.js")).restaurants;
 export const cities = [...new Set(restaurants.map((r) => r.city))];
