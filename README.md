@@ -29,7 +29,7 @@ Open [Genie](http://localhost:3000). New visitors land on the separate login pag
 4. Try “Show me pizza under ₹250” and then “the second one”. Asking to browse leaves the cart unchanged. Meal suggestions change with the time in India.
 5. Select **Start group order** in a populated cart. Create a link and open it in a separate browser session. A guest can add dishes for 30 minutes. The host can stop sharing at any time. Each addition invalidates the previous confirmation.
 
-Voice input uses browser speech recognition when available. Review the transcript before sending. Toggle spoken responses with the speaker icon. Speech processing may involve your browser's provider. Limited Hinglish examples include “ek teekha biryani”, “do teekhe biryani 500 rupaye ke andar, peanuts nahi” and “haan”.
+With `GROQ_API_KEY` configured, pressing the microphone records a short clip in a compatible browser. Stopping the recording sends the audio through Twiggy to Groq for transcription. Review the draft and press Send to use it in chat. The speaker button toggles spoken replies through the browser's speech synthesis service. Limited Hinglish examples include “ek teekha biryani”, “do teekhe biryani 500 rupaye ke andar, peanuts nahi” and “haan”.
 
 ## Google sign-in (optional)
 
@@ -58,7 +58,7 @@ curl -sS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
 
 The response is `{"token":"..."}`. The other diet values are `jain`, `eggetarian` and `nonveg`. Cities include Bengaluru, Mumbai, Delhi, Hyderabad, Pune and Chennai. An optional address defaults to City centre.
 
-In MCP Inspector select **Streamable HTTP**, URL `https://twiggy-genie-pink.vercel.app/mcp`, and supply the header `Authorization: Bearer <token>`. Connect and list tools. MCP Inspector CLI 2.20.0 was tested locally with tools/list and view_cart. The official SDK client in [client.js](client.js) is exercised by both Genie and the tests.
+In MCP Inspector select **Streamable HTTP**, URL `https://twiggy-genie-pink.vercel.app/mcp`, and supply the header `Authorization: Bearer <token>`. Connect and list tools. MCP Inspector CLI 2.20.0 was tested locally with tools/list and view_cart. The integration tests use the official SDK over HTTP through [client.js](client.js). Genie uses the SDK’s in-memory transport with the same registered tools in [server.js](server.js).
 
 | Tool               | Example arguments                                         |
 | ------------------ | --------------------------------------------------------- |
@@ -102,21 +102,21 @@ npm run eval
 npm run verify
 # Repeat against the public simulator with fresh guest accounts
 npm run verify -- https://twiggy-genie-pink.vercel.app
-# With npm start running and Chromium installed
+# Requires Chromium. The smoke test starts its own disposable server.
 CHROMIUM=/usr/bin/chromium npm run smoke
 ```
 
-The automated tests cover real client negotiation and schemas, auth, isolation, diet, allergies, closed restaurants, stale and replayed confirmations, price limits, double approval, cancellation and the simulator. The Chromium smoke test captures two viewport sizes and checks mobile checkout, live status and a second browser adding to a group cart.
+The automated tests cover real client negotiation and schemas, auth, isolation, diet, allergies, closed restaurants, stale and replayed confirmations, price limits, double approval, cancellation and the simulator. The Chromium smoke test exercises signup, preference persistence, logout and returning login. It also checks mobile checkout, live status and a second browser adding to a group cart.
 
-| Docker build, synthetic suite             | Result |
+| Local rules-only run, synthetic suite     | Result |
 | ----------------------------------------- | -----: |
 | Tasks passed                              |  40/40 |
 | Tasks with detected constraint violations |      0 |
 | Mean MCP calls per task                   |  3.425 |
-| Mean latency per task                     |  16 ms |
+| Mean latency per task                     |  34 ms |
 | Model API cost                            |     $0 |
 
-The Docker build runs the tests and synthetic evaluations in an isolated stage. A failed case stops the build. The harness starts an isolated in-memory service, creates one account per case and sends all turns through chat and HTTP MCP. Timing excludes setup, account creation, final verification and the cosmetic streaming delay. It includes all turns in a task. Cost excludes compute and hosting. The checks cover the assertions encoded for each case, not every possible natural-language interpretation.
+The Docker build runs the tests and synthetic evaluations in an isolated stage. A failed case stops the build. The harness starts an isolated in-memory service, creates one account per case and sends all turns through the HTTP chat route and the in-process MCP client. Run `npm run verify` separately for the remote Streamable HTTP protocol. Timing excludes setup, account creation, final verification and the cosmetic streaming delay. It includes all turns in a task. Cost excludes compute and hosting. The checks cover the assertions encoded for each case, not every possible natural-language interpretation.
 
 The first run passed 37/40. “Coffee” matched Filter Coffee House and selected a dosa. Genie now checks the requested food against the dish and cuisine after restaurant search. Preserving “peanut” in positive requests and normalizing “biriyani” fixed the other two failures.
 
@@ -149,7 +149,7 @@ Use a single Node 24 service with TLS termination and unbuffered streaming respo
 
 On first boot Twiggy creates its own private schema (`db/schema.sql`), not public tables. The configured database role needs permission to create and own that schema. Use an empty app project or a project you explicitly intend to use for Twiggy. The old SQLite demo database is **not** imported; this switch starts new sessions and orders. Catalogue fixtures still come from the file importer. The auth cookies, MCP bearer contract, and eval token endpoint are unchanged. Use a fresh guest after the switch.
 
-Local tests use an isolated in-memory PostgreSQL engine. Local development without `DATABASE_URL` uses PGlite with the `DB` directory (default `twiggy-pgdata`), not Supabase. The Docker volume below is for this local fallback.
+The test, eval and browser smoke suites use in-memory PGlite and discard inherited database credentials. The separate `verify` command creates test accounts and a simulated order on the target you specify. Local development uses `DATABASE_URL` or `POSTGRES_URL` when configured. Without either variable it uses PGlite in the `DB` directory (default `twiggy-pgdata`). The Docker volume below is for this local fallback.
 
 ```sh
 docker build -t twiggy-genie .

@@ -63,10 +63,6 @@
                 Something<br />healthy<i data-lucide="arrow-up-right"></i>
                 <div class="art salad"></div>
               </button>
-              <button data-ask="Something sweet but light">
-                <strong>Something sweet</strong>
-                <small>but light</small>
-              </button>
             </div>
           </div>
           <div id="messages" aria-live="polite"></div>
@@ -77,6 +73,8 @@
               <i data-lucide="indian-rupee"></i>Under ₹200</button
             ><button data-ask="Quick meal within 20 minutes">
               <i data-lucide="timer"></i>Under 20 min</button
+            ><button data-ask="Something sweet but light">
+              <i data-lucide="ice-cream-bowl"></i>Sweet &amp; light</button
             ><button id="meal" data-ask="Suggest dinner">
               <i data-lucide="utensils"></i
               ><span id="mealName">Dinner picks</span>
@@ -90,12 +88,23 @@
               autocomplete="off"
               required
               maxlength="500"
-            /><button type="button" id="mic" aria-label="Use microphone">
+            /><button
+              type="button"
+              id="mic"
+              aria-label="Use microphone"
+              aria-pressed="false"
+              aria-describedby="voice-disclosure"
+            >
               <i data-lucide="mic"></i></button
             ><button id="send" aria-label="Send">
               <i data-lucide="arrow-up"></i>
             </button>
           </form>
+          <p id="voice-status" role="status" class="voice-status"></p>
+          <small id="voice-disclosure" class="voice-disclosure" hidden
+            >Voice clips are sent to Groq for transcription when you tap to
+            stop.</small
+          >
           <small
             ><i data-lucide="shield-check"></i>Simulated delivery · Genie asks
             before placing an order</small

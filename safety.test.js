@@ -5,12 +5,20 @@ import { harness } from "./harness.js";
 import { restaurants } from "./catalogue.js";
 process.env.DB = ":memory:";
 delete process.env.DATABASE_URL;
+delete process.env.POSTGRES_URL;
+delete process.env.VERCEL;
 const { db, execute, simulate } = await import("./commerce.js");
+const { databaseMode } = await import("./db.js");
+assert.equal(
+  databaseMode,
+  "local-postgres",
+  "Tests require an isolated database",
+);
 const run = (name, args = {}) => execute("a", name, args);
 const add = (dish_id, quantity = 1) =>
   run("add_to_cart", { dish_id, quantity });
 test.beforeEach(async () => {
-  await db.exec("DELETE FROM twiggy_private.users");
+  await db.prepare("DELETE FROM twiggy_private.users WHERE id=?").run("a");
   await db
     .prepare("INSERT INTO twiggy_private.users (id,profile) VALUES(?,?)")
     .run(
@@ -458,4 +466,54 @@ test("compound cravings preserve both flavors without changing the cart", async 
   assert.match(txt(low), /within your budget or dietary limits/);
   assert.deepEqual(options(low), []);
   assert.equal((await h.post("tools/view_cart", {}, token)).total, 0);
+});
+
+test("chat respects meat-free wording, plural quantities and joint restaurant availability", async (t) => {
+  const h = await harness(3172);
+  t.after(h.stop);
+  const ask = async (message) => {
+    const token = await h.token({ diet: "nonveg", budget: 1000 });
+    const events = await h.post("chat", { message }, token);
+    assert.ok(!events.some((event) => event.error || event.order));
+    const cart = await h.post("tools/view_cart", {}, token);
+    if (cart.items.length)
+      assert.deepEqual(
+        events.find((event) => event.preview)?.preview.items,
+        cart.items,
+      );
+    return cart;
+  };
+  for (const constraint of ["meat-free", "without meat", "no non-veg"]) {
+    const cart = await ask("order chicken biryani " + constraint);
+    assert.equal(cart.items.length, 0, constraint);
+  }
+  const coffees = await ask("two coffees");
+  assert.match(coffees.items[0]?.name ?? "", /coffee/i);
+  assert.equal(coffees.items[0].quantity, 2);
+
+  const meal = await ask("get me paneer and naan under ₹350");
+  assert.equal(meal.items.length, 2);
+  assert.match(meal.items[0].name, /paneer/i);
+  assert.match(meal.items[1].name, /naan/i);
+  assert.equal(meal.items[0].restaurant_id, meal.items[1].restaurant_id);
+  assert.ok(meal.total < 350);
+  assert.equal((await ask("paneer and naan under ₹240")).total, 230);
+  assert.equal((await ask("paneer and naan under ₹230")).items.length, 0);
+});
+
+test("a new allergy blocks quantity changes before the cart is written", async (t) => {
+  const h = await harness(3174);
+  t.after(h.stop);
+  const token = await h.token();
+  const send = (message) => h.post("chat", { message }, token);
+  await send("coffee");
+  const result = await send("make it two, no dairy");
+  assert.ok(
+    !result.some((e) => e.tool === "add_to_cart" || e.preview || e.error),
+  );
+  assert.ok(!(await send("yes")).some((e) => e.order));
+  assert.equal(
+    (await h.post("tools/view_cart", {}, token)).items[0].quantity,
+    1,
+  );
 });

@@ -1,5 +1,6 @@
 import { transaction, databaseMode } from "./db.js";
 import { modelProvider } from "./planner.js";
+import { audioFormat, audioLimit, transcribeAudio } from "./voice.js";
 import { fileURLToPath } from "node:url";
 import {
   allowBrowserWrite,
@@ -14,6 +15,8 @@ import express from "express";
 import { scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
@@ -117,6 +120,7 @@ app.get("/api/config", (_, res) =>
     source,
     model: Boolean(modelProvider()),
     modelProvider: modelProvider(),
+    voiceTranscription: Boolean(process.env.GROQ_API_KEY),
     database: databaseMode,
   }),
 );
@@ -225,18 +229,17 @@ app.use(async (req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
-app.post("/mcp", async (req, res) => {
+function toolServer(userId) {
   const server = new McpServer({ name: "Twiggy", version: "1.0.0" });
   for (const [name, [description, input, outputSchema]] of Object.entries(
     specs,
-    simulate,
   )) {
     server.registerTool(
       name,
       { description, inputSchema: z.strictObject(input), outputSchema },
       async (args) => {
         try {
-          const data = await execute(req.user.id, name, args);
+          const data = await execute(userId, name, args);
           return {
             content: [{ type: "text", text: JSON.stringify(data) }],
             structuredContent: data,
@@ -250,6 +253,10 @@ app.post("/mcp", async (req, res) => {
       },
     );
   }
+  return server;
+}
+app.post("/mcp", async (req, res) => {
+  const server = toolServer(req.user.id);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -395,6 +402,51 @@ app.get("/api/events", (req, res) => {
     clearTimeout(deadline);
   });
 });
+const readAudio = express.raw({
+  type: (req) => Boolean(audioFormat(req.get("Content-Type"))),
+  limit: audioLimit,
+  inflate: false,
+});
+app.post(
+  "/api/voice/transcribe",
+  (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    if (!browserToken(req) || req.get("Authorization")) {
+      return res
+        .status(401)
+        .json({ error: "Open the Twiggy web chat to use voice." });
+    }
+    allowBrowserWrite(req, res, next);
+  },
+  rateLimit({
+    windowMs: 60000,
+    limit: 8,
+    message: {
+      error: "Too many voice recordings. Wait a minute or type instead.",
+    },
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
+  (req, res, next) =>
+    readAudio(req, res, (err) => {
+      if (!err) return next();
+      if (err.status === 413)
+        return res
+          .status(413)
+          .json({ error: "Recording is too large. Try a shorter phrase." });
+      return res.status(400).json({
+        error: "Couldn’t read the audio recording. Please try again.",
+      });
+    }),
+  async (req, res) => {
+    const { status, body } = await transcribeAudio(
+      req.body,
+      req.get("Content-Type"),
+      process.env.GROQ_API_KEY,
+    );
+    return res.status(status).json(body);
+  },
+);
 app.post("/api/chat", async (req, res) => {
   const message = z.string().trim().min(1).max(500).parse(req.body.message),
     id = req.user.id;
@@ -407,11 +459,18 @@ app.post("/api/chat", async (req, res) => {
   const emit = (data) => {
     if (!res.destroyed) res.write(JSON.stringify(data) + "\n");
   };
+  // Use the same MCP registrations as remote clients without a network
+  // round-trip to this function. Only the authenticated user owns this pair.
+  const client = new Client({ name: "Genie", version: "1.0.0" });
   try {
-    // Same validated backend as the public MCP endpoint, without a loopback server.
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    await toolServer(id).connect(remote);
+    await client.connect(local);
     const call = async (name, args = {}) => {
       emit({ tool: name });
-      return execute(id, name, args);
+      const result = await client.callTool({ name, arguments: args });
+      if (result.isError) throw Error(result.content[0]?.text || "Tool failed");
+      return result.structuredContent;
     };
     const reply = await chat(
       message,
@@ -429,6 +488,9 @@ app.post("/api/chat", async (req, res) => {
     state.pending = null;
     emit({ error: true, text: e.message.slice(0, 180) });
   } finally {
+    await client
+      .close()
+      .catch(() => console.error("Could not close Genie client"));
     try {
       await db
         .prepare(

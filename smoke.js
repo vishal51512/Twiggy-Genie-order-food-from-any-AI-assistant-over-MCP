@@ -1,25 +1,82 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
-  args: ["--no-sandbox"],
-});
+import { harness } from "./harness.js";
+const h = await harness(3173);
+let browser;
 try {
+  browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
+    args: ["--no-sandbox"],
+  });
   const page = await browser.newPage({
     viewport: { width: 1380, height: 880 },
   });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto("http://localhost:3000");
+  const member = await browser.newPage({
+    viewport: { width: 360, height: 800 },
+  });
+  member.on("pageerror", (e) => errors.push(e.message));
+  const signIn = async () => {
+    await member.locator("#auth-email").fill("member@example.test");
+    await member.locator("#auth-password").fill("test-pass-123");
+    await member.locator("#auth-submit").click();
+  };
+  await member.goto(h.base + "/signup");
+  await signIn();
+  await member.waitForURL("**/preferences");
+  await member.locator("#city").selectOption("Pune");
+  await member.locator("#diet").selectOption("jain");
+  await member.locator("#address").fill("Test address");
+  await member.locator("#allergens").fill("peanuts");
+  await member.locator("#budget").fill("430");
+  await member.locator("#preferences-save").click();
+  await member.locator("#tags span").first().waitFor({ state: "attached" });
+  await member.locator("#account").click();
+  await member.locator("#logout").click();
+  await member.waitForURL("**/login");
+  assert.equal(
+    (await member.request.get(h.base + "/api/profile")).status(),
+    401,
+  );
+  await signIn();
+  await member.locator("#tags span").first().waitFor({ state: "attached" });
+  await member.locator("#account").click();
+  for (const [field, value] of Object.entries({
+    city: "Pune",
+    diet: "jain",
+    allergens: "peanuts",
+    budget: "430",
+    address: "Test address",
+  })) {
+    assert.equal(
+      await member.locator(`#settings [name="${field}"]`).inputValue(),
+      value,
+    );
+  }
+  await member.close();
+  console.log("Signup, preferences, logout and returning login verified");
+  await page.goto(h.base);
   await page.getByRole("button", { name: "Try as a guest" }).click();
   await page.locator("#tags span").first().waitFor();
   await page.evaluate(() => document.fonts.ready);
+  const checkSuggestions = async () => {
+    const tops = await page
+      .locator(".cards button")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getBoundingClientRect().top),
+      );
+    assert.equal(new Set(tops).size, 1, "All featured cards fit on one row");
+    await page.getByRole("button", { name: "Sweet & light" }).waitFor();
+  };
+  await checkSuggestions();
   await page.screenshot({ path: "/tmp/d.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth),
     390,
   );
+  await checkSuggestions();
   await page.screenshot({ path: "/tmp/m.png" });
   await page.locator(".cards button").first().click();
   await page.locator("[data-ask=yes]").click({ timeout: 5000 });
@@ -49,5 +106,6 @@ try {
     "Mobile confirmation, live status, group contribution and preview invalidation verified",
   );
 } finally {
-  await browser.close();
+  h.stop();
+  await browser?.close();
 }

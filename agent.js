@@ -51,7 +51,7 @@ function constraints(t) {
   )
     f.veg = true;
   const avoid =
-    /\b(?:peanuts?|groundnuts?|tree nuts?|nuts?|soy|dairy|milk|eggs?|gluten|wheat|cashews?|shellfish|fish|sesame|prawns?|shrimp|almonds?|lactose)\b/g;
+    /\b(?:peanuts?|groundnuts?|moongphali|tree[ -]?nuts?|nuts?|soy(?:a|beans?)?|dairy|milk|eggs?|gluten|wheat|cashews?|shellfish|seafood|fish|sesame|prawns?|shrimp|almonds?|walnuts?|lactose)\b/g;
   if (/no |without|allerg|free|avoid|nahi|don't want/.test(t))
     f.exclude_allergens = t.match(avoid) || [];
   const rating =
@@ -82,7 +82,10 @@ function keywords(t) {
         /(?:no|without|avoid|allergic to) (egg|fish|chicken|prawn|peanut)s?|(?:egg|peanut)[ -]free/g,
         "",
       )
-      .replace(/(egg|pizza|dosa|burger|biryani|idli|salad)s\b/g, "$1")
+      .replace(
+        /(egg|pizza|dosa|burger|biryani|idli|salad|coffee|tea|samosa|naan|roll|cake)s\b/g,
+        "$1",
+      )
       .match(terms) || []
   );
 }
@@ -91,11 +94,9 @@ function compatible(cart, f) {
     cart.total <= (f.max_price ?? Infinity) &&
     cart.items.every(
       (d) =>
-        safe(
-          d,
-          f.diet || (f.veg ? "veg" : "nonveg"),
-          f.exclude_allergens || [],
-        ) && d.eta <= (f.max_eta ?? Infinity),
+        safe(d, f.diet || "nonveg", f.exclude_allergens || []) &&
+        (!f.veg || d.veg) &&
+        d.eta <= (f.max_eta ?? Infinity),
     )
   );
 }
@@ -138,6 +139,10 @@ export async function chat(message, s, call, emit, p) {
     .replace(/\b(sasta|sasti|saste)\b/g, "cheapest")
     .replace(/\b(jaldi|fatafat)\b/g, "quick")
     .replace(/\b(\d+) (?:rupaye|rupees|rs) ke andar\b/g, "within ₹$1")
+    .replace(
+      /\b(?:meat[ -]?free|(?:no|without|avoid) (?:meat|non[ -]?veg(?:etarian)?))\b/g,
+      "vegetarian",
+    )
     .replaceAll("biriyani", "biryani")
     .replaceAll("biryaniyan", "biryani")
     .trim()
@@ -334,7 +339,12 @@ export async function chat(message, s, call, emit, p) {
           ? old.quantity * 2
           : quantity(t);
       if (q == null || q > 99) return "How many servings would you like?";
-      if (q && cart.total + (q - old.quantity) * old.price > cap) return over;
+      const total = cart.total + (q - old.quantity) * old.price;
+      if (q && total > cap) return over;
+      if (q && !compatible({ total, items: cart.items }, f))
+        return wait(
+          "That cart conflicts with your new limits. Which item should I replace?",
+        );
       cart = await call("add_to_cart", {
         dish_id: old.dish_id,
         mode: "set",
@@ -491,6 +501,10 @@ export async function chat(message, s, call, emit, p) {
     words: keywords(part),
     quantity: old?.quantity ?? quantity(part) ?? 1,
   }));
+  if (requests.length > 31)
+    return wait(
+      "Which dishes should I start with? I can add up to 31 at once.",
+    );
   if (requests.some((r) => r.quantity < 1 || r.quantity > 99))
     return "How many servings would you like, from 1 to 99?";
   let words = requests[0].words;
@@ -600,12 +614,34 @@ export async function chat(message, s, call, emit, p) {
         .join("\n") + "\nWhich would you like?",
     );
   }
-  const lines = [choices[0]];
+  if (requests.length === 1) return add([choices[0]], old);
+  // Rank only restaurants that can fill the entire basket. Each dish is
+  // searched once. The cheapest combination establishes budget feasibility.
+  const groups = [choices];
   for (const request of requests.slice(1)) {
-    const [line] = await find(request, lines[0].restaurant_id);
-    if (!line)
-      return "Those dishes aren’t available together at one restaurant. Which dish should I start with?";
-    lines.push(line);
+    const matches = await find(request, cart.items[0]?.restaurant_id);
+    if (!matches.length) return wait(noMatch);
+    groups.push(matches);
   }
-  return add(lines, old);
+  const fits = (lines) =>
+    lines.reduce((sum, d) => sum + d.price * d.quantity, 0) <= remaining;
+  let available = false;
+  for (const rid of new Set(choices.map((d) => d.restaurant_id))) {
+    const menu = groups.map((group) =>
+      group.filter((d) => d.restaurant_id === rid),
+    );
+    if (menu.some((group) => !group.length)) continue;
+    available = true;
+    const preferred = menu.map(([dish]) => dish);
+    if (fits(preferred)) return add(preferred, old);
+    const cheapest = menu.map((group) =>
+      group.reduce((best, d) => (d.price < best.price ? d : best)),
+    );
+    if (fits(cheapest)) return add(cheapest, old);
+  }
+  return wait(
+    available
+      ? over
+      : "Those dishes aren’t available together at one restaurant. Which dish should I start with?",
+  );
 }
