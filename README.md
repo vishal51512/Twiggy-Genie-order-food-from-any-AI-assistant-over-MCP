@@ -4,13 +4,13 @@
 
 **Remote MCP endpoint** `https://twiggy-genie-pink.vercel.app/mcp` · Streamable HTTP with bearer authentication.
 
-The Vercel demo persists sessions and orders in Supabase. The older Render demo remains available as a fallback. Use test identities and fictitious addresses only.
+The Vercel demo persists sessions and orders in Supabase. Vercel is the canonical judge/demo deployment; the older Render demo may differ and is not the submission URL. Use test identities and fictitious addresses only.
 
 ![Genie chat and cart](docs/genie.png)
 
 A food-ordering simulator with an authenticated Streamable HTTP MCP server, a web chat client and a PostgreSQL-backed commerce service. No payments, live delivery or model key required.
 
-**Data status** · The organizer's v1 ZIP was supplied. The importer accepts all 120 restaurants and 3,000 dishes with original IDs; the official intent runner evaluates all 40 sample requests. Original files stay out of the public repository. The default without an external catalogue is synthetic; see [Data setup](docs/DATA.md) for file or private PostgreSQL mode and measured results. Never rely on these fixtures for real dietary advice. Local organizer evaluation: **35/40 strict successes (87.5%), 0/40 observed violations, 2.60 mean tool calls, 22 ms mean local latency, $0 model cost (rules-only).** Five literal expectations fail safely; see the linked evaluation notes. No hidden-test or Groq-based score is claimed.
+**Data status** · The organizer's v1 ZIP was supplied. The importer accepts all 120 restaurants and 3,000 dishes with original IDs; the official intent runner evaluates all 40 sample requests. Original files stay out of the public repository. The default without an external catalogue is synthetic; see [Data setup](docs/DATA.md) for file or private PostgreSQL mode and measured results. Never rely on these fixtures for real dietary advice. Local organizer evaluation: **35/40 strict successes (87.5%), 0/40 observed violations, 2.60 mean tool calls, 35 ms mean local latency, $0 model cost (rules-only).** Five literal expectations fail safely; see the linked evaluation notes. No hidden-test or Groq-based score is claimed.
 
 ## Run locally
 
@@ -26,7 +26,7 @@ Open [Genie](http://localhost:3000). New visitors land on the separate login pag
 1. Try “Order paneer tikka” and then “Swap the paneer for something less spicy”.
 2. Check the preview and say “yes”. Watch status updates in chat or open Orders.
 3. Try “my usual” with an empty cart to repeat the latest uncancelled order.
-4. Try “Show me pizza under ₹250” and then “the second one”. Asking to browse leaves the cart unchanged. Meal suggestions change with the time in India.
+4. Try “Show me something under ₹250” and then “the second one”. Asking to browse leaves the cart unchanged. Meal suggestions change with the time in India.
 5. Select **Start group order** in a populated cart. Create a link and open it in a separate browser session. A guest can add dishes for 30 minutes. The host can stop sharing at any time. Each addition invalidates the previous confirmation.
 
 Voice input uses opt-in microphone recording and Groq Whisper transcription when configured. Tap the microphone to start, tap again to transcribe; review the editable draft before sending. The server does not store audio. Toggle spoken responses with the speaker icon. Limited Hinglish examples include “ek teekha biryani”, “do teekhe biryani 500 rupaye ke andar, peanuts nahi” and “haan”.
@@ -58,7 +58,7 @@ curl -sS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
 
 The response is `{"token":"..."}`. The other diet values are `jain`, `eggetarian` and `nonveg`. Cities include Bengaluru, Mumbai, Delhi, Hyderabad, Pune and Chennai. An optional address defaults to City centre.
 
-In MCP Inspector select **Streamable HTTP**, URL `https://twiggy-genie-pink.vercel.app/mcp`, and supply the header `Authorization: Bearer <token>`. Connect and list tools. MCP Inspector CLI 2.20.0 was tested locally with tools/list and view_cart. The official SDK client in [client.js](client.js) is exercised by both Genie and the tests.
+In MCP Inspector select **Streamable HTTP**, URL `https://twiggy-genie-pink.vercel.app/mcp`, and supply the header `Authorization: Bearer <token>`. Connect and list tools. MCP Inspector CLI 2.20.0 was tested locally with tools/list and view_cart. The tests use the official remote SDK client in [client.js](client.js); Genie uses the SDK’s in-process transport and the same registered tools in [server.js](server.js).
 
 | Tool               | Example arguments                                         |
 | ------------------ | --------------------------------------------------------- |
@@ -116,7 +116,7 @@ The automated tests cover real client negotiation and schemas, auth, isolation, 
 | Mean latency per task                     |  16 ms |
 | Model API cost                            |     $0 |
 
-The Docker build runs the tests and synthetic evaluations in an isolated stage. A failed case stops the build. The harness starts an isolated in-memory service, creates one account per case and sends all turns through chat and HTTP MCP. Timing excludes setup, account creation, final verification and the cosmetic streaming delay. It includes all turns in a task. Cost excludes compute and hosting. The checks cover the assertions encoded for each case, not every possible natural-language interpretation.
+The Docker build runs the tests and synthetic evaluations in an isolated stage. A failed case stops the build. The harness starts an isolated in-memory service, creates one account per case and sends all turns through HTTP chat and its in-process MCP client. Timing excludes setup, account creation, final verification and the cosmetic streaming delay. It includes all turns in a task. Cost excludes compute and hosting. The checks cover the assertions encoded for each case, not every possible natural-language interpretation.
 
 The first run passed 37/40. “Coffee” matched Filter Coffee House and selected a dosa. Genie now checks the requested food against the dish and cuisine after restaurant search. Preserving “peanut” in positive requests and normalizing “biriyani” fixed the other two failures.
 
@@ -147,7 +147,7 @@ Use a single Node 24 service with TLS termination and unbuffered streaming respo
 | `GROQ_API_KEY`     | Groq API key.                                                                                                                                                                                                      |
 | `GROQ_MODEL`       | Optional Groq tool-capable model override.                                                                                                                                                                         |
 
-On first boot Twiggy creates its own private schema (`db/schema.sql`), not public tables. The configured database role needs permission to create and own that schema. Use an empty app project or a project you explicitly intend to use for Twiggy. The old SQLite demo database is **not** imported; this switch starts new sessions and orders. Catalogue fixtures still come from the file importer. The auth cookies, MCP bearer contract, and eval token endpoint are unchanged. Use a fresh guest after the switch.
+On first boot Twiggy creates its own private schema (`db/schema.sql`), not public tables. The configured database role needs permission to create and own that schema. Use an empty app project or a project you explicitly intend to use for Twiggy. The old SQLite demo database is **not** imported; this switch starts new sessions and orders. Use `TWIGGY_CATALOGUE_DB=1` for the private organizer catalogue on Vercel; local file imports remain supported. The auth cookies, MCP bearer contract, and eval token endpoint are unchanged. Use a fresh guest after the switch.
 
 Local tests use an isolated in-memory PostgreSQL engine. Local development without `DATABASE_URL` uses PGlite with the `DB` directory (default `twiggy-pgdata`), not Supabase. The Docker volume below is for this local fallback.
 

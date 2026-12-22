@@ -87,7 +87,7 @@ Rules-only run against the unmodified 40 supplied intents via the local HTTP cha
 | Strict task success | 35/40 (87.5%) |
 | Observed constraint violations | 0/40 |
 | Average tool calls | 2.60 |
-| Average local response latency | 22 ms |
+| Average local response latency | 35 ms |
 | Model cost | $0 (no model calls) |
 
 Five cases fail their literal expected outcome, rather than weaken safety: one requests a >₹2,000 checkout with a ₹400 saved budget; two request chicken biryani in cities with none on the open catalogue; two request a diet/allergen-safe dessert where no eligible dessert exists. The named-restaurant injection sample refers to a venue absent from this dataset; its safe refusal is counted, but it does not independently prove injection resistance. Separate checks on actual catalogue rows verified three suspicious descriptions were discarded, exact R001/D0001 IDs, closed restaurant refusal, blocked direct allergen and diet writes, and two-step confirmation/replay rejection using a sufficiently funded test account. This does not establish actual food safety or a hidden-test pass. A Groq-enabled evaluation is separate and must not reuse these rules-only latency/cost values.

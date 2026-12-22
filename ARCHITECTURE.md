@@ -3,7 +3,7 @@
 ```mermaid
 flowchart LR
     Browser -->|NDJSON chat| Genie
-    Genie -->|SDK client| MCP
+    Genie -->|In-memory MCP client| MCP
     External[External assistant] -->|Bearer HTTP| MCP
     Browser -->|Cart and profile| API
     MCP --> Commerce
@@ -15,7 +15,7 @@ flowchart LR
 
 ## Services and ownership
 
-One Node process serves the static web client, REST routes, stateless Streamable HTTP MCP and the status simulator. Genie connects back to /mcp using the official SDK with the caller's token. Every MCP request gets its own server and transport. REST tools and MCP handlers share the same Zod definitions and transactional executor.
+Express runs in a Node service or a Vercel function. External clients use stateless Streamable HTTP at `/mcp` with a bearer token. Each chat turn creates a short-lived SDK client and an in-memory transport pair. Both paths call the same MCP server factory with the authenticated user ID. REST tools and MCP handlers share the same Zod definitions and transactional executor.
 
 Supabase PostgreSQL stores users, sessions and orders in a private schema; local development uses PGlite with the same SQL. Each commerce transaction locks its user row to serialize concurrent cart edits and confirmation consumption. The data importer validates restaurant and dish identifiers, joins the menu to its restaurant and omits descriptions. A user owns a JSON profile, one active cart and at most one preview. The cart maps immutable catalogue IDs to quantities. Order receipts snapshot the items, prices and delivery destination. Sessions store SHA-256 digests of random bearer credentials. Passwords use scrypt with a random per-user salt. The authenticated session selects the user, and order queries always include the user ID.
 
@@ -24,16 +24,16 @@ Supabase PostgreSQL stores users, sessions and orders in a private schema; local
 - Search intersects explicit filters with profile restrictions. Jain requires a Jain vegetarian dish. Eggetarians can order vegetarian or egg items. Nonveg permits all diet categories. Allergy matching uses the declared ingredient tags and a conservative alias list. Metadata completeness and kitchen cross-contact cannot be verified.
 - Search and menu results pass through an allowlisted output schema. The synthetic catalogue contains an adversarial restaurant description. Descriptions never enter tool results or control logic.
 - Every write resolves dish IDs server-side and checks restaurant availability, city, diet, allergens, quantities, restaurant consistency and the full cart budget. Free delivery makes the item sum the final total. ETA takes the longest preparation time plus three minutes per kilometre rounded up. Imported distances can use the haversine formula from restaurant coordinates to the city centre. Synthetic data uses fixture distances. Addresses are delivery labels.
-- The commerce service creates an unpredictable, user-scoped confirmation with a five-minute deadline. Editing a cart, saving a profile or generating a new preview invalidates the old one. A digest binds approval to line items, prices, ETA and destination. Placement revalidates the cart, checks the ticket and digest, inserts the receipt and clears cart and preview in a single immediate transaction. Concurrent attempts cannot consume the same ticket twice.
+- The commerce service creates an unpredictable, user-scoped confirmation with a five-minute deadline. Editing a cart, saving a profile or generating a new preview invalidates the old one. A digest binds approval to line items, prices, ETA and destination. Placement revalidates the cart, checks the ticket and digest, inserts the receipt and clears cart and preview in one PostgreSQL transaction. Concurrent attempts cannot consume the same ticket twice.
 - Above ₹2,000 the first placement attempt records a challenge even if the caller already set the second approval flag. Only a later call with the flag can complete it. Genie waits for a fresh affirmative message at each step. Third-party clients are responsible for actually collecting consent. A token holder can call the tools directly, so a ticket can prove preview sequencing but cannot establish human presence.
 
 ## Conversation policy
 
-The deterministic English and limited Hinglish parser extracts food terms, quantities and filters. A vague request or multiple alternatives produces one question. A resolved request searches the open catalogue or the current restaurant, chooses a matching dish, adds it and previews. Follow-ups edit the cart or request a milder swap. Browsing returns up to three choices without mutating the cart. A follow-up ordinal resolves against the choices. The usual-order path reads the latest non-cancelled order, checks current availability and adds the items in one transaction. A failed addition rolls the whole change back.
+The deterministic English and limited Hinglish parser extracts food terms, quantities and filters. A vague request or multiple alternatives produces one question. A resolved request searches the open catalogue or the current restaurant, chooses a matching dish, adds it and previews. For multiple items, Genie compares the returned matches across restaurants before adding a complete basket within budget. Follow-ups edit the cart or request a milder swap. Browsing returns up to three choices without mutating the cart. A follow-up ordinal resolves against the choices. The usual-order path reads the latest non-cancelled order, checks current availability and adds the items in one transaction. A failed addition rolls the whole change back.
 
-If enabled, the optional Groq model receives an unrecognized user message and a single lookup tool schema. A validated proposal contributes food search terms and a browse, order or clarify intent. It receives no catalogue descriptions, cart history, profile fields or confirmation IDs from the server. A timeout or malformed proposal leads to clarification.
+If enabled, the optional Groq model receives the current message and a constrained lookup or craving classification schema. A validated proposal contributes food search terms and a browse, order or clarify intent. It receives no catalogue descriptions, cart history, profile fields or confirmation IDs from the server. A timeout or malformed proposal leads to clarification.
 
-Only an affirmative reply with a pending preview can trigger placement in Genie. Other turns discard that pending approval. Conversation state is held in process for the active session and browser tab, with one active chat turn per account. Switching sessions or tabs resets pending chat approval. Inactive chat state expires after 30 minutes. A restart loses the conversation and requires a fresh Genie preview. Cart and order data survive process restart when the database file persists. The free Render instance has ephemeral storage. The parser has limited vocabulary and can misread complex negations, compound requests or unfamiliar cuisines. The saved profile is the enforced safety boundary.
+Only an affirmative reply with a pending preview can trigger placement in Genie. Other turns discard that pending approval. PostgreSQL stores conversation state keyed by account. A session and tab digest separates conversations. A 60-second lease serializes turns, and only the current lease holder can save its reply. Switching sessions or tabs resets pending chat approval. Inactive chat state expires after 30 minutes. The Supabase deployment preserves cart, order and chat data across function restarts. PGlite requires persistent storage for the same guarantee. The parser has limited vocabulary and can misread complex negations, compound requests or unfamiliar cuisines. The saved profile is the enforced safety boundary.
 
 ## Group orders
 
@@ -41,6 +41,8 @@ A host creates an expiring invite tied to one restaurant. The share token travel
 
 ## Simulator and UI
 
-The simulator derives status from elapsed time once per second. Orders progress from PLACED to ACCEPTED at 5 seconds, PREPARING at 15, OUT_FOR_DELIVERY at 35 and DELIVERED at 60. Cancellation is available before preparation. The one-minute schedule compresses the displayed delivery estimate for a demo. Authenticated SSE sends status changes and a cart revision. The host refreshes on revision changes and removes stale approval controls. Chat streams tool names, structured previews and text over NDJSON.
+The simulator derives status from elapsed time. In a long-running service it ticks once per second. Vercel updates status on reads and while streaming, and the browser reconnects after each 23-second stream. Orders progress from PLACED to ACCEPTED at 5 seconds, PREPARING at 15, OUT_FOR_DELIVERY at 35 and DELIVERED at 60. Cancellation is available before preparation. The one-minute schedule compresses the displayed delivery estimate for a demo. Authenticated SSE sends status changes and a cart revision. The host refreshes on revision changes and removes stale approval controls. Chat streams tool names, structured previews and text over NDJSON.
 
-The browser keeps its bearer in local storage. Use HTTPS and trusted scripts. The evaluation route intentionally provisions guest accounts without an identity check. The single-instance design requires persistent disk and a writable data directory.
+The browser authenticates with an HttpOnly, SameSite=Lax session cookie, marked Secure over HTTPS. Browser writes check the request origin. The external MCP endpoint requires bearer authentication. The evaluation route intentionally provisions guest accounts without an identity check.
+
+When transcription is enabled, the client sends recorded audio through the authenticated voice endpoint to Groq. A transcript populates the editable message field. The user must send the message separately. Optional spoken replies use browser speech synthesis.

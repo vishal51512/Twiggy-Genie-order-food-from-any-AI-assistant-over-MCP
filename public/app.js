@@ -25,7 +25,16 @@ async function api(path, data, method = data ? "POST" : "GET", signal) {
     signal,
   });
   if (r.status === 401) location.replace("/login");
-  if (!r.ok) throw Error((await r.json()).error);
+  if (!r.ok) {
+    const response = await r.json().catch(() => null);
+    const message = typeof response?.error === "string" ? response.error : null;
+    throw Error(
+      message ||
+        (r.status >= 500
+          ? "Twiggy is temporarily unavailable. Please try again in a moment."
+          : "That request couldn’t be completed. Please try again."),
+    );
+  }
   return ["chat", "events"].includes(path) ? r : await r.json();
 }
 function dialog(html) {
@@ -146,7 +155,12 @@ async function stream(r, fn) {
   let buf = "";
   while (true) {
     const { value, done } = await reader.read();
-    if (done) return;
+    if (done) {
+      const last = buf.trim();
+      if (last && !last.startsWith(":"))
+        fn(JSON.parse(last.replace(/^data: /, "")));
+      return;
+    }
     buf += value;
     const lines = buf.split("\n");
     buf = lines.pop();
@@ -202,7 +216,7 @@ async function ask(message) {
             .join("") +
           "</div>",
       );
-    if (summary || answer?.textContent.includes("yes again"))
+    if (answer && (summary || answer.textContent.includes("yes again")))
       answer.insertAdjacentHTML(
         "beforeend",
         '<button class="primary" data-ask="yes">Yes, place order</button>',
@@ -211,7 +225,13 @@ async function ask(message) {
       speechSynthesis.speak(new SpeechSynthesisUtterance(answer.textContent));
     await refresh();
   } catch (e) {
-    bubble(e.message);
+    trace.remove();
+    // Never retry checkout automatically. A failed response may follow a
+    // committed action; refresh the cart before the user tries again.
+    bubble(
+      e.message || "Connection interrupted. Check your cart before retrying.",
+    );
+    await refresh().catch(() => {});
   } finally {
     busy = false;
     $("send").disabled = false;
@@ -586,9 +606,26 @@ async function watch() {
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
 }
+function configureCataloguePrompts(source) {
+  if (source === "synthetic") return;
+  const cards = document.querySelectorAll(".cards button");
+  // The organizer catalogue has no pizza. Generic browse prompts stay
+  // grounded in the current city, saved diet, allergies and budget.
+  cards[0].dataset.ask = "Show me something spicy under ₹300";
+  cards[0].innerHTML =
+    'Spicy<br>picks<i data-lucide="arrow-up-right"></i><div class="art rice"></div>';
+  cards[1].dataset.ask = "Show me something under ₹250";
+  cards[1].innerHTML =
+    'Budget picks<br>under ₹250<i data-lucide="arrow-up-right"></i><div class="budget-art" aria-hidden="true"><i data-lucide="wallet"></i></div>';
+  cards[2].dataset.ask = "Show me something mild";
+  cards[2].innerHTML =
+    'Something<br>mild<i data-lucide="arrow-up-right"></i><div class="art salad"></div>';
+  icons();
+}
 async function start() {
   icons();
   config = await api("config");
+  configureCataloguePrompts(config.source);
   $("voice-disclosure").hidden = !config.voiceTranscription;
   if (config.modelProvider === "groq") {
     const notice = document.createElement("p");

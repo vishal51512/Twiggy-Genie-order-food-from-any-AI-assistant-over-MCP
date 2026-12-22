@@ -3,7 +3,11 @@ import { readFile } from "node:fs/promises";
 import pg from "pg";
 
 const storage = new AsyncLocalStorage();
-const url = (process.env.DATABASE_URL || process.env.POSTGRES_URL)?.trim();
+// Explicitly disposable runs must never use inherited database credentials.
+const url =
+  process.env.DB === ":memory:"
+    ? undefined
+    : (process.env.DATABASE_URL || process.env.POSTGRES_URL)?.trim();
 if (process.env.VERCEL && !url)
   throw Error(
     "Set the server-side PostgreSQL connection in Vercel before starting Twiggy.",

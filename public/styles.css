@@ -648,8 +648,21 @@ select,
   .chips button {
     padding: 6px;
   }
-  .chips button:last-child svg {
+  .chips svg {
     display: none;
+  }
+}
+@media (max-width: 365px) {
+  .chips {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+  }
+  .chips button {
+    justify-content: center;
+  }
+  .chips svg {
+    display: block;
   }
 }
 
@@ -665,4 +678,18 @@ select,
 }
 .voice-disclosure:not([hidden]) {
   display: block;
+}
+
+.cards .budget-art {
+  position: absolute;
+  right: 10%;
+  bottom: 10%;
+  color: #9d78cc;
+  opacity: 0.65;
+  z-index: -1;
+}
+.cards .budget-art svg {
+  width: clamp(36px, 5vw, 70px);
+  height: auto;
+  margin: 0;
 }

@@ -17,6 +17,25 @@ const h = await harness(3144);
 try {
   const testUser = (city, extra = {}) =>
     h.token({ city, diet: "nonveg", budget: 10000, ...extra });
+  const guest = await testUser("Bengaluru", { diet: "veg", budget: 500 });
+  for (const message of [
+    "Show me something spicy under ₹300",
+    "Show me something under ₹250",
+    "Show me something mild",
+  ]) {
+    const events = await h.post("chat", { message }, guest);
+    const options = events.flatMap((event) => event.options || []);
+    assert(
+      options.length,
+      "Official suggestion must yield catalogue options: " + message,
+    );
+    assert(
+      !events.some((event) => event.order || event.preview || event.error),
+    );
+    assert(options.every((dish) => safe(dish, "veg", [])));
+    assert.equal((await h.post("tools/view_cart", {}, guest)).total, 0);
+    await h.post("chat", { message: "new chat" }, guest);
+  }
   const token = await testUser("Bengaluru");
   const menu = await h.post("tools/get_menu", { restaurant_id: "R001" }, token);
   assert(menu.dishes.some((d) => d.dish_id === "D0001"));
