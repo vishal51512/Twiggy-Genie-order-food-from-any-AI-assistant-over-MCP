@@ -22,7 +22,9 @@ try {
     await member.locator("#auth-password").fill("test-pass-123");
     await member.locator("#auth-submit").click();
   };
+  await member.emulateMedia({ reducedMotion: "reduce" });
   await member.goto(h.base + "/signup");
+  assert.equal(await member.locator("canvas").count(), 0);
   await member.getByRole("button", { name: "Show password" }).click();
   assert.equal(
     await member.locator("#auth-password").getAttribute("type"),
@@ -89,6 +91,8 @@ try {
   await checkSuggestions();
   await page.screenshot({ path: "/tmp/m.png" });
   await page.locator(".cards button").first().click();
+  await page.locator('[data-scene="meal"]').waitFor();
+  assert.equal(await page.locator('[data-scene="bag"]').count(), 0);
   await page.locator("#badge").waitFor({ timeout: 5000 });
   await page.locator("#cartBtn").click();
   assert.equal(await page.locator("#badge").textContent(), "1");
@@ -104,6 +108,7 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => document.activeElement.id), "cartBtn");
   await page.locator("[data-ask=yes]").click({ timeout: 5000 });
+  await page.locator('[data-scene="bag"]').waitFor();
   await page.getByText(/Order placed/).waitFor({ timeout: 5000 });
   await page.getByText(/Order update · ACCEPTED/).waitFor({ timeout: 10000 });
   await page.setViewportSize({ width: 1280, height: 800 });

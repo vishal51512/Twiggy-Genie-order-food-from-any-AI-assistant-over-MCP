@@ -311,8 +311,8 @@ button:disabled {
     width: min(100%, 408px);
     margin: auto;
   }
-  .brand:after {
-    content: "";
+  .brand .mini {
+    display: block;
     margin-left: auto;
     width: 62px;
     aspect-ratio: 1;

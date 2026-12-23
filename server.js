@@ -76,6 +76,23 @@ installWebAuth(app, {
 });
 app.use(express.static("public", { index: false }));
 // Static literal paths let Vercel include these runtime assets in its function bundle.
+app.get("/three.module.min.js", (_, res) =>
+  res.sendFile(
+    fileURLToPath(
+      new URL(
+        "./node_modules/three/build/three.module.min.js",
+        import.meta.url,
+      ),
+    ),
+  ),
+);
+app.get("/three.core.min.js", (_, res) =>
+  res.sendFile(
+    fileURLToPath(
+      new URL("./node_modules/three/build/three.core.min.js", import.meta.url),
+    ),
+  ),
+);
 app.get("/icons.js", (_, res) =>
   res.sendFile(
     fileURLToPath(

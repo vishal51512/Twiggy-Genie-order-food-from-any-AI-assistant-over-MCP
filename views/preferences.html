@@ -4,9 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Your preferences | Twiggy Genie</title>
+    <link rel="icon" href="/genie.svg" />
     <link rel="stylesheet" href="/auth.css" />
     <link rel="stylesheet" href="/preferences.css" />
     <script defer src="/preferences.js"></script>
+    <link rel="stylesheet" href="/motion.css" />
+    <script type="module" src="/motion.js"></script>
   </head>
   <body class="auth-page">
     <main class="auth-box preferences-box">
@@ -17,10 +20,11 @@
           />
           <path d="M32 0Q33 8 40 8Q33 9 32 16Q31 9 24 8Q31 7 32 0" /></svg
         >Twiggy<span>Genie</span>
+        <span class="mini" aria-hidden="true" data-scene="chef"></span>
       </div>
       <section class="intro" aria-labelledby="brand">
         <div class="orbit" aria-hidden="true">
-          <div class="mascot"></div>
+          <div class="mascot" data-scene="chef"></div>
           <div class="dish first"></div>
           <div class="dish last"></div>
           <svg viewBox="0 0 400 300" fill="none" stroke-linecap="round">

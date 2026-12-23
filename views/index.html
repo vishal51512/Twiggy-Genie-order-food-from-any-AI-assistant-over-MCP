@@ -4,9 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Twiggy Genie</title>
+    <link rel="icon" href="/genie.svg" />
     <link rel="stylesheet" href="/styles.css" />
     <script defer src="/icons.js"></script>
     <script defer src="/app.js"></script>
+    <link rel="stylesheet" href="/motion.css" />
+    <script type="module" src="/motion.js"></script>
   </head>
   <body>
     <header>
@@ -54,7 +57,7 @@
         </nav>
         <div id="feed">
           <div id="welcome">
-            <div class="art genie"></div>
+            <div class="art genie" data-scene="chef" aria-hidden="true"></div>
             <h1>What are you <em>craving?</em></h1>
             <p>Tell me your budget, tastes or delivery time.</p>
             <div class="cards">

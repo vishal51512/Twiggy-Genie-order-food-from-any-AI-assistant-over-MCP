@@ -187,6 +187,7 @@ async function ask(message, displayMessage = message) {
   $("prompt").value = "";
   const trace = bubble("Thinking…", "trace"),
     steps = [];
+  let placed = false;
   let answer, summary, options, restaurants, restaurantMenu, restaurantRanking;
   try {
     await stream(await api("chat", { message }), (e) => {
@@ -201,14 +202,19 @@ async function ask(message, displayMessage = message) {
       if (e.preview) {
         summary = bubble("", "summary");
         summary.innerHTML = receipt(e.preview);
+        summary.dataset.scene = "meal";
       }
-      if (e.order) latest = e.order.order_id;
+      if (e.order) {
+        latest = e.order.order_id;
+        placed = true;
+      }
       if (e.text) {
         answer ??= bubble("");
         answer.textContent += e.text;
       }
       scrollEnd();
     });
+    if (placed && answer) answer.dataset.scene = "bag";
     if (!steps.length) trace.remove();
     if (options && answer)
       answer.insertAdjacentHTML(

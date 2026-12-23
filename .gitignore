@@ -11,3 +11,5 @@ twiggy-pgdata/
 /public/sans.woff2
 /public/italic.woff2
 imported-pgdata/
+/public/three.module.min.js
+/public/three.core.min.js

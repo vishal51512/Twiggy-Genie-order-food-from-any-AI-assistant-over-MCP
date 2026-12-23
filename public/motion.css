@@ -1,0 +1,38 @@
+.mini {
+  display: none;
+}
+[data-scene="chef"].animated {
+  background: none;
+  mix-blend-mode: normal;
+  filter: none;
+}
+.animated canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  height: auto;
+  pointer-events: none;
+}
+:is(.summary, .bubble).animated canvas {
+  width: clamp(70px, 8vw, 104px);
+  float: right;
+  margin: -8px -6px 0 8px;
+}
+:is(.summary, .bubble).animated {
+  display: flow-root;
+}
+.summary.animated .line {
+  clear: both;
+}
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .cards .art,
+  .cards .budget-art {
+    transition: none !important;
+  }
+  button:hover,
+  .cards button:hover .art,
+  .cards button:hover .budget-art {
+    transform: none !important;
+  }
+}

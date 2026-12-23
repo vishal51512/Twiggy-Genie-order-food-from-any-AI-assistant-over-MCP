@@ -33,6 +33,7 @@
     "google-auth-library": "^11.4.1",
     "lucide": "^1.94.0",
     "pg": "^8.23.1",
+    "three": "^0.180.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
