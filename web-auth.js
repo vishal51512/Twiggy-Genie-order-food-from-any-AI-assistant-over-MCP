@@ -1,6 +1,7 @@
 import { transaction } from "./db.js";
 import { OAuth2Client, CodeChallengeMethod } from "google-auth-library";
 import { rateLimit } from "express-rate-limit";
+import { sharedLimit, maintainExpired } from "./limits.js";
 import { db, digest, secret, profile } from "./commerce.js";
 
 const SESSION = "twiggy_session";
@@ -144,14 +145,24 @@ export function installWebAuth(app, { defaults, page, getUser }) {
     res.sendFile(page("auth.html"));
   });
   app.get("/api/web/options", (_, res) => res.json({ google: googleReady }));
-  app.post("/api/web/guest", lock, allowBrowserWrite, async (req, res) => {
-    const id = secret();
-    await db
-      .prepare("INSERT INTO twiggy_private.users(id,profile) VALUES(?,?)")
-      .run(id, JSON.stringify(profile.parse(defaults)));
-    await createBrowserSession(req, res, id);
-    res.json({});
-  });
+  app.post(
+    "/api/web/guest",
+    lock,
+    sharedLimit("web-guest-ip", (r) => r.ip, 30),
+    allowBrowserWrite,
+    async (req, res) => {
+      const id = secret();
+      await db
+        .prepare("INSERT INTO twiggy_private.users(id,profile) VALUES(?,?)")
+        .run(id, JSON.stringify(profile.parse(defaults)));
+      await createBrowserSession(req, res, id);
+      if (process.env.VERCEL)
+        await maintainExpired().catch(() =>
+          console.warn("Twiggy maintenance failed"),
+        );
+      res.json({});
+    },
+  );
   app.get("/auth/google", lock, async (req, res) => {
     if (!googleReady) return res.redirect("/login?error=unavailable&switch=1");
     try {

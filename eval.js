@@ -44,19 +44,21 @@ function imported(row) {
 }
 function synthetic([intent, dish, p = {}]) {
   const { diet, allergens, budget, city } = p;
-  const action = p.clarify
-    ? "clarify"
-    : p.track
-      ? "track"
-      : p.cancel
-        ? "cancel"
-        : p.placed
-          ? "place"
-          : dish
-            ? "preview"
-            : intent.includes("remove")
-              ? "empty"
-              : "refuse";
+  const action = p.browse
+    ? "browse"
+    : p.clarify
+      ? "clarify"
+      : p.track
+        ? "track"
+        : p.cancel
+          ? "cancel"
+          : p.placed
+            ? "place"
+            : dish
+              ? "preview"
+              : intent.includes("remove")
+                ? "empty"
+                : "refuse";
   return {
     turns: intent.split("|"),
     profile: {

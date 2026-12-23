@@ -33,3 +33,9 @@ CREATE TABLE IF NOT EXISTS twiggy_private.chat_state (
   busy_until BIGINT NOT NULL,
   lease_id TEXT NOT NULL
 );
+-- Shared request counters; no tokens, messages, or raw IP addresses are stored.
+CREATE TABLE IF NOT EXISTS twiggy_private.request_limits (
+  bucket TEXT PRIMARY KEY, window_start BIGINT NOT NULL, hits INTEGER NOT NULL CHECK(hits > 0)
+);
+CREATE INDEX IF NOT EXISTS twiggy_rate_window ON twiggy_private.request_limits(window_start);
+CREATE INDEX IF NOT EXISTS twiggy_sessions_user ON twiggy_private.sessions(user_id);

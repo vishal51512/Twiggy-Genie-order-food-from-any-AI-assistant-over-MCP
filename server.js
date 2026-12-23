@@ -10,6 +10,7 @@ import {
   revokeBrowser,
 } from "./web-auth.js";
 import { rateLimit } from "express-rate-limit";
+import { sharedLimit, maintainExpired } from "./limits.js";
 import { cities, source } from "./catalogue.js";
 import express from "express";
 import { scrypt, timingSafeEqual } from "node:crypto";
@@ -29,6 +30,7 @@ import {
   check,
   specs,
   simulate,
+  updateOrderPolicy,
 } from "./commerce.js";
 import { chat } from "./agent.js";
 const app = express();
@@ -161,6 +163,15 @@ app.use(
     message: { error: "Please wait before creating more guest accounts." },
   }),
 );
+app.use(
+  "/api/eval/token",
+  sharedLimit("eval-ip", (r) => r.ip, 300),
+  sharedLimit("eval-global", () => "all", 600),
+);
+app.use(
+  ["/api/signup", "/api/login", "/api/web/signup", "/api/web/login"],
+  sharedLimit("login-ip", (r) => r.ip, 30),
+);
 app.use(["/api/web/signup", "/api/web/login"], allowBrowserWrite);
 app.post(
   [
@@ -217,6 +228,10 @@ app.post(
           profile.parse(web ? { ...webDefaults, ...req.body } : req.body),
         ),
       );
+    if (process.env.VERCEL)
+      await maintainExpired().catch(() =>
+        console.warn("Twiggy maintenance failed"),
+      );
     return issue(id);
   },
 );
@@ -272,16 +287,20 @@ function toolServer(userId) {
   }
   return server;
 }
-app.post("/mcp", async (req, res) => {
-  const server = toolServer(req.user.id);
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true,
-  });
-  res.on("close", () => server.close());
-  await server.connect(transport);
-  await transport.handleRequest(req, res, req.body);
-});
+app.post(
+  "/mcp",
+  sharedLimit("mcp-user", (r) => r.user.id, 600),
+  async (req, res) => {
+    const server = toolServer(req.user.id);
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    });
+    res.on("close", () => server.close());
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  },
+);
 app.all("/mcp", (_, res) => res.sendStatus(405));
 if (!process.env.VERCEL)
   setInterval(async () => {
@@ -362,8 +381,11 @@ app.post("/api/logout", async (req, res) => {
 app.post("/api/group/:action", async (req, res) =>
   res.json(await group(req.user.id, req.params.action, req.body)),
 );
-app.post("/api/tools/:name", async (req, res) =>
-  res.json(await execute(req.user.id, req.params.name, req.body)),
+app.post(
+  "/api/tools/:name",
+  sharedLimit("tool-user", (r) => r.user.id, 600),
+  async (req, res) =>
+    res.json(await execute(req.user.id, req.params.name, req.body)),
 );
 app.get("/api/orders", async (req, res) => {
   await simulate(req.user.id);
@@ -385,12 +407,13 @@ app.get("/api/events", (req, res) => {
   res.set({ "Content-Type": "text/event-stream", "X-Accel-Buffering": "no" });
   res.flushHeaders();
   let previous = "",
-    ticks = 0,
-    polling = false;
+    ticks = 0;
+  let timer,
+    closed = false;
   const deadline = setTimeout(() => res.end(), 23000);
-  const timer = setInterval(async () => {
-    if (polling) return;
-    polling = true;
+  const poll = async () => {
+    if (closed || res.destroyed || res.writableEnded) return;
+    let delay = 4000;
     try {
       await simulate(req.user.id);
       const current = await db
@@ -399,6 +422,12 @@ app.get("/api/events", (req, res) => {
         )
         .get(digest(req.token), Date.now());
       if (!current) return res.end();
+      if (
+        ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY"].includes(
+          current.status,
+        )
+      )
+        delay = 1000;
       const data = JSON.stringify({
         id: current.id,
         status: current.status,
@@ -411,13 +440,16 @@ app.get("/api/events", (req, res) => {
     } catch {
       res.end();
     } finally {
-      polling = false;
+      if (!closed && !res.destroyed && !res.writableEnded)
+        timer = setTimeout(poll, delay);
     }
-  }, 1000);
+  };
   res.on("close", () => {
-    clearInterval(timer);
+    closed = true;
+    clearTimeout(timer);
     clearTimeout(deadline);
   });
+  poll();
 });
 const readAudio = express.raw({
   type: (req) => Boolean(audioFormat(req.get("Content-Type"))),
@@ -426,6 +458,7 @@ const readAudio = express.raw({
 });
 app.post(
   "/api/voice/transcribe",
+  sharedLimit("voice-user", (r) => r.user.id, 8),
   (req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (!browserToken(req) || req.get("Authorization")) {
@@ -464,62 +497,103 @@ app.post(
     return res.status(status).json(body);
   },
 );
-app.post("/api/chat", async (req, res) => {
-  const message = z.string().trim().min(1).max(500).parse(req.body.message),
-    id = req.user.id;
-  const sessionId = digest(req.token + (req.get("X-Genie-Conversation") || ""));
-  const { state, leaseId } = await acquireChat(id, sessionId);
-  res.set({
-    "Content-Type": "application/x-ndjson",
-    "X-Accel-Buffering": "no",
-  });
-  const emit = (data) => {
-    if (!res.destroyed) res.write(JSON.stringify(data) + "\n");
-  };
-  // Use the same MCP registrations as remote clients without a network
-  // round-trip to this function. Only the authenticated user owns this pair.
-  const client = new Client({ name: "Genie", version: "1.0.0" });
-  try {
-    const [local, remote] = InMemoryTransport.createLinkedPair();
-    await toolServer(id).connect(remote);
-    await client.connect(local);
-    const call = async (name, args = {}) => {
-      emit({ tool: name });
-      const result = await client.callTool({ name, arguments: args });
-      if (result.isError) throw Error(result.content[0]?.text || "Tool failed");
-      return result.structuredContent;
-    };
-    const reply = await chat(
-      message,
-      state,
-      call,
-      emit,
-      JSON.parse(req.user.profile),
+app.post(
+  "/api/chat",
+  sharedLimit("chat-user", (r) => r.user.id, 120),
+  sharedLimit("chat-ip", (r) => r.ip, 300),
+  sharedLimit("chat-global", () => "all", 600),
+  async (req, res) => {
+    const started = performance.now();
+    let toolCalls = 0,
+      inputTokens = 0,
+      outputTokens = 0,
+      modelCalls = 0,
+      modelFailures = 0,
+      failed = false;
+    const message = z.string().trim().min(1).max(500).parse(req.body.message),
+      id = req.user.id;
+    const sessionId = digest(
+      req.token + (req.get("X-Genie-Conversation") || ""),
     );
-    for (const word of reply.match(/\S+\s*/g) || []) {
-      emit({ text: word });
-      if (!process.env.FAST && !process.env.VERCEL)
-        await new Promise((r) => setTimeout(r, 19));
-    }
-  } catch (e) {
-    state.pending = null;
-    emit({ error: true, text: e.message.slice(0, 180) });
-  } finally {
-    await client
-      .close()
-      .catch(() => console.error("Could not close Genie client"));
+    const { state, leaseId } = await acquireChat(id, sessionId);
+    res.set({
+      "Content-Type": "application/x-ndjson",
+      "X-Accel-Buffering": "no",
+    });
+    const emit = (data) => {
+      if (data.tool) toolCalls++;
+      if (data.usage) {
+        modelCalls++;
+        if (data.usage.input == null || data.usage.output == null)
+          modelFailures++;
+        else {
+          inputTokens += data.usage.input;
+          outputTokens += data.usage.output;
+        }
+      }
+      if (data.error) failed = true;
+      if (!res.destroyed) res.write(JSON.stringify(data) + "\n");
+    };
+    // Use the same MCP registrations as remote clients without a network
+    // round-trip to this function. Only the authenticated user owns this pair.
+    const client = new Client({ name: "Genie", version: "1.0.0" });
     try {
-      await db
-        .prepare(
-          "UPDATE twiggy_private.chat_state SET payload=?,busy_until=0,expires=? WHERE user_id=? AND lease_id=?",
-        )
-        .run(JSON.stringify(state), Date.now() + 1800000, id, leaseId);
-    } catch {
-      console.error("Twiggy could not save chat state");
+      const [local, remote] = InMemoryTransport.createLinkedPair();
+      await toolServer(id).connect(remote);
+      await client.connect(local);
+      const call = async (name, args = {}) => {
+        emit({ tool: name });
+        const result = await client.callTool({ name, arguments: args });
+        if (result.isError)
+          throw Error(result.content[0]?.text || "Tool failed");
+        return result.structuredContent;
+      };
+      const reply = await chat(
+        message,
+        state,
+        call,
+        emit,
+        JSON.parse(req.user.profile),
+        (patch, mode) => updateOrderPolicy(id, patch, mode),
+      );
+      for (const word of reply.match(/\S+\s*/g) || []) {
+        emit({ text: word });
+        if (!process.env.FAST && !process.env.VERCEL)
+          await new Promise((r) => setTimeout(r, 19));
+      }
+    } catch (e) {
+      state.pending = null;
+      emit({ error: true, text: e.message.slice(0, 180) });
+    } finally {
+      await client
+        .close()
+        .catch(() => console.error("Could not close Genie client"));
+      try {
+        await db
+          .prepare(
+            "UPDATE twiggy_private.chat_state SET payload=?,busy_until=0,expires=? WHERE user_id=? AND lease_id=?",
+          )
+          .run(JSON.stringify(state), Date.now() + 1800000, id, leaseId);
+      } catch {
+        console.error("Twiggy could not save chat state");
+      }
+      if (process.env.VERCEL)
+        console.info(
+          JSON.stringify({
+            event: "chat_complete",
+            duration_ms: Math.round(performance.now() - started),
+            toolCalls,
+            modelCalls,
+            modelFailures,
+            inputTokens,
+            outputTokens,
+            failed,
+          }),
+        );
+      res.end();
     }
-    res.end();
-  }
-});
+  },
+);
 app.use((err, req, res, next) =>
   res.status(400).json({
     error:

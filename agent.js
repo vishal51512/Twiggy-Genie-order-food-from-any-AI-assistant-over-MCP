@@ -140,7 +140,14 @@ function pList(d, i) {
     ")"
   );
 }
-export async function chat(message, s, call, emit, p) {
+export async function chat(
+  message,
+  s,
+  call,
+  emit,
+  p,
+  persistPolicy = async () => p.orderPolicy || {},
+) {
   let t = message
     .toLowerCase()
     .replace(/[’‘]/g, "'")
@@ -223,13 +230,21 @@ export async function chat(message, s, call, emit, p) {
   }
   if (/^(reset chat|new chat)$/.test(t)) {
     s.selectedRestaurant = null;
-    s.filters = {};
+    s.filters = await persistPolicy({}, "reset-if-empty");
     s.waiting = false;
     return "What are you craving?";
   }
   const review = async () => {
-    const { confirmation_id, ...summary } = await call("preview_order");
-    if (!compatible(summary, s.filters || {}))
+    let preview;
+    try {
+      preview = await call("preview_order");
+    } catch (e) {
+      if (/active order|diet, allergy/i.test(e.message))
+        return "The cart conflicts with your requested limits. Which item should I change?";
+      throw e;
+    }
+    const { confirmation_id, ...summary } = preview;
+    if (!compatible(summary, merge(p.orderPolicy || {}, s.filters || {})))
       return "The cart conflicts with your requested limits. Which item should I change?";
     s.pending = { confirmation_id };
     emit({ preview: summary });
@@ -266,6 +281,15 @@ export async function chat(message, s, call, emit, p) {
     return "I can’t verify that dietary requirement from this menu. Nothing was added.";
   let cart = await call("view_cart");
   const requested = constraints(t);
+  const personal = Object.fromEntries(
+    ["diet", "veg", "exclude_allergens"]
+      .filter((k) => requested[k] !== undefined)
+      .map((k) => [k, requested[k]]),
+  );
+  if (Object.keys(personal).length) {
+    p.orderPolicy = await persistPolicy(personal, "personal");
+    s.filters = merge(s.filters || {}, p.orderPolicy);
+  }
   // A craving is a recommendation, not an instruction to re-price or edit
   // an existing basket. Keep discovery filters separate from checkout limits.
   // Personal dietary/allergy restrictions still apply to both scopes.
@@ -300,7 +324,7 @@ export async function chat(message, s, call, emit, p) {
       menu.open && menu.dishes.find((d) => d.dish_id === dish.dish_id);
     if (!current)
       return "That dish is no longer available within your limits. Nothing was added.";
-    const basket = s.filters || {};
+    const basket = merge(s.filters || {}, p.orderPolicy || {});
     const total = cart.total + current.price;
     if (
       total > p.budget ||
@@ -317,21 +341,34 @@ export async function chat(message, s, call, emit, p) {
       t,
     ) &&
     !/\b(?:add|order|buy|remove|swap|replace|quantity|cart)\b/.test(t);
+  const inferredMixed = inferMixedCraving(t);
+  const genericCraving = inferCraving(
+    t,
+    previousDiscovery?.craving || previousCraving,
+    keywords(t).some(
+      (w) =>
+        ![
+          "dessert",
+          "healthy",
+          "mango",
+          "chocolate",
+          "plain",
+          "fried",
+        ].includes(w),
+    ),
+  );
   const discoveryRequest =
-    cart.items.length > 0 &&
     !/\b(?:add|order|buy|remove|swap|replace|quantity|cart|instead)\b/.test(
       t,
     ) &&
     (discoveryRefinement ||
-      /\b(?:something|anything|crav(?:e|ing)|quick meal|fast meal|recommend dishes|suggest dinner|suggest lunch|suggest a meal)\b/.test(
+      inferredMixed ||
+      genericCraving ||
+      /\b(?:some ?thing|anything|crav(?:e|ing)|quick (?:vegetarian |veg )?meal|fast meal|recommend dishes|suggest (?:dinner|lunch|breakfast|snack|a meal))\b/.test(
         t,
       ));
   if (discoveryRequest) {
-    const personal = {};
-    for (const key of ["diet", "veg", "exclude_allergens"])
-      if (requested[key] !== undefined) personal[key] = requested[key];
-    // Never drop a newly stated allergy or diet restriction from the basket.
-    s.filters = merge(s.filters || {}, personal);
+    s.filters = merge(p.orderPolicy || {}, personal);
     const inherited = {};
     for (const key of ["diet", "veg", "exclude_allergens"])
       if (s.filters[key] !== undefined) inherited[key] = s.filters[key];
@@ -347,13 +384,23 @@ export async function chat(message, s, call, emit, p) {
       discoveryRefinement ? previousDiscovery.craving : null,
       false,
     );
-    const mixed = inferMixedCraving(t);
-    if (mixed?.clarify) return mixed.clarify + " Nothing was added.";
+    const mixed = inferredMixed;
+    if (mixed?.clarify) {
+      s.discovery = {
+        choices: [],
+        filters: f,
+        craving: { taste: "sweet", style: "any" },
+      };
+      return mixed.clarify + " Nothing was added.";
+    }
     const interpreted = tasteHint
       ? await planCraving(message, tasteHint, emit)
       : null;
-    const taste =
-      tasteHint?.taste === "any"
+    const taste = mixed?.labels
+      ? mixed.desserts || mixed.labels.includes("sweet")
+        ? "sweet"
+        : "any"
+      : tasteHint?.taste === "any"
         ? interpreted?.taste || "any"
         : tasteHint?.taste;
     const style =
@@ -366,8 +413,33 @@ export async function chat(message, s, call, emit, p) {
       : /cheap|lowest price/.test(t)
         ? "price"
         : "rating";
+    const searchWords = keywords(t).filter(
+      (w) =>
+        ![
+          "dessert",
+          "healthy",
+          "mango",
+          "chocolate",
+          "plain",
+          "fried",
+        ].includes(w),
+    );
+    if (
+      !mixed &&
+      (taste === "any" ||
+        (interpreted?.clarify && (!style || style === "any"))) &&
+      !searchWords.length
+    ) {
+      s.discovery = {
+        choices: [],
+        filters: f,
+        craving: taste ? { taste, style: style || "any" } : null,
+      };
+      return "Are you in the mood for sweet, spicy, or something mild?";
+    }
     const filter = {
       ...f,
+      ...(searchWords.length && !mixed ? { query: searchWords.join(" ") } : {}),
       max_price: itemCap,
       sort_by,
       ...(mixed?.desserts
@@ -413,7 +485,8 @@ export async function chat(message, s, call, emit, p) {
       ...d,
       discovery: true,
       can_add:
-        d.restaurant_id === cart.items[0].restaurant_id &&
+        (!cart.items.length ||
+          d.restaurant_id === cart.items[0].restaurant_id) &&
         d.price <= remaining &&
         compatible(
           { total: cart.total + d.price, items: [...cart.items, d] },
@@ -434,7 +507,7 @@ export async function chat(message, s, call, emit, p) {
         limit +
         " in " +
         p.city +
-        " with those limits. Your ₹" +
+        " within your budget or dietary limits. Your ₹" +
         cart.total +
         " cart is unchanged. Try a different craving or delivery time."
       );
@@ -442,28 +515,45 @@ export async function chat(message, s, call, emit, p) {
     emit({ options: choices });
     return (
       (mixedRank && !mixedRank.exact
-        ? "No single dish matched all those flavors. Here are separate options in "
-        : flavorRank && style && style !== "any" && !flavorRank.styleMatched
-          ? "No exact style match, but these fit your other limits in "
-          : "Here are matching dishes in ") +
+        ? "I couldn’t find one dish that matches both. Here are separate picks, not a meal combo, in "
+        : mixedRank && mixedRank.exact
+          ? "These match both parts of your craving in "
+          : flavorRank && style && style !== "any" && !flavorRank.styleMatched
+            ? "No exact style match, but these fit your other limits in "
+            : "Here are matching dishes in ") +
       p.city +
       ":\n" +
       choices.map(pList).join("\n") +
       "\nYour current cart is unchanged (₹" +
       remaining +
       " of your saved budget left)." +
-      (choices.some((d) => d.restaurant_id !== cart.items[0].restaurant_id)
+      (cart.items.length &&
+      choices.some((d) => d.restaurant_id !== cart.items[0].restaurant_id)
         ? " To order from another restaurant, clear your current cart first."
         : "") +
       "\nWhich would you like to explore?"
     );
   }
   const f = merge(
-    cart.items.length || s.waiting ? s.filters : {},
-    constraints(t),
+    merge(p.orderPolicy || {}, cart.items.length || s.waiting ? s.filters : {}),
+    requested,
   );
   // A rejected edit must not silently restore a previous, looser checkout limit.
   s.filters = f;
+  const explicitMutation =
+    /\b(?:add|order|buy|make it|make that|change quantity|double it|swap|replace|instead)\b/.test(
+      t,
+    );
+  if (
+    explicitMutation &&
+    Object.keys(requested).some((k) =>
+      ["max_price", "max_eta", "min_spice", "max_spice", "min_rating"].includes(
+        k,
+      ),
+    )
+  ) {
+    p.orderPolicy = await persistPolicy(requested, "basket");
+  }
   const cap = Math.min(p.budget, f.max_price ?? Infinity);
   const wait = (answer) => {
     s.filters = f;
@@ -473,6 +563,11 @@ export async function chat(message, s, call, emit, p) {
   if (/\bor\b/.test(t)) return wait("Which of those dishes would you prefer?");
   const add = async (lines, old) => {
     if (!lines.length) return noMatch;
+    if (
+      cart.items.length &&
+      lines.some((d) => d.restaurant_id !== cart.items[0].restaurant_id)
+    )
+      return "This dish is from another restaurant. Clear the current cart before switching. Nothing was added.";
     const total =
       cart.total -
       (old ? old.price * old.quantity : 0) +
@@ -483,6 +578,7 @@ export async function chat(message, s, call, emit, p) {
       items: [...cart.items.filter((d) => d !== old), ...lines],
     };
     if (!compatible(candidate, f)) return noMatch;
+    if (Object.keys(f).length) p.orderPolicy = await persistPolicy(f, "basket");
     await call("add_to_cart", {
       ...selection(lines[0]),
       ...(old ? { replace_id: old.dish_id } : {}),
@@ -525,15 +621,14 @@ export async function chat(message, s, call, emit, p) {
       ? "eta"
       : "rating";
   const displayMenu = async (rid) => {
-    if (cartRestaurant && rid !== cartRestaurant)
-      return wait(
-        "Your cart is from another restaurant. Clear it before switching restaurants.",
-      );
+    const alternate = Boolean(cartRestaurant && rid !== cartRestaurant);
     let menu;
     try {
       menu = await call("get_menu", {
-        ...f,
-        max_price: remainingBudget(),
+        ...(alternate ? personal : f),
+        max_price: alternate
+          ? Math.min(p.budget, requested.max_price ?? Infinity)
+          : remainingBudget(),
         restaurant_id: rid,
       });
     } catch (e) {
@@ -547,7 +642,7 @@ export async function chat(message, s, call, emit, p) {
       return wait(
         "No available dishes at that restaurant match your current limits.",
       );
-    s.selectedRestaurant = menu.restaurant_id;
+    if (!alternate) s.selectedRestaurant = menu.restaurant_id;
     s.menuOptions = menu.dishes.map((d) => ({
       ...d,
       restaurant: menu.name,
@@ -562,7 +657,11 @@ export async function chat(message, s, call, emit, p) {
         menu.rating +
         "\nHere are " +
         menu.dishes.length +
-        " available dishes within your dietary and budget limits. Select a dish to add it to your cart. Nothing has been added.",
+        " available dishes within your dietary and budget limits. " +
+        (alternate
+          ? "Browsing only: clear your current cart before switching restaurants. "
+          : "Select a dish to add it to your cart. ") +
+        "Nothing has been added.",
     );
   };
   if (chosenRestaurant) return displayMenu(chosenRestaurant.restaurant_id);
@@ -594,8 +693,8 @@ export async function chat(message, s, call, emit, p) {
       // Resolve server-issued IDs or user-entered exact restaurant names only.
       const matches = (
         await call("search_restaurants", {
-          ...f,
-          max_price: remainingBudget(),
+          ...personal,
+          max_price: Math.min(p.budget, requested.max_price ?? Infinity),
         })
       ).restaurants.filter(
         (r) =>
@@ -610,8 +709,7 @@ export async function chat(message, s, call, emit, p) {
     }
   }
   if (restaurantRequest || menuCommand || chooseRestaurant) {
-    if (cartRestaurant) return displayMenu(cartRestaurant);
-    s.selectedRestaurant = null;
+    if (!cartRestaurant) s.selectedRestaurant = null;
     const words = keywords(t).filter(
       (word) => !["healthy", "family"].includes(word),
     );
@@ -620,8 +718,9 @@ export async function chat(message, s, call, emit, p) {
       !/\b(?:spicy|savory|savoury)\b/.test(t);
     const results = (
       await call("search_restaurants", {
-        ...f,
-        max_price: remainingBudget(),
+        ...personal,
+        ...requested,
+        max_price: Math.min(p.budget, requested.max_price ?? Infinity),
         sort_by: sort_by_restaurant,
         ...(words.length ? { query: words.join(" ") } : {}),
         ...(desertOnly ? { taste: "sweet" } : {}),
@@ -737,7 +836,7 @@ export async function chat(message, s, call, emit, p) {
     if (/clear (?:my )?cart/.test(t)) {
       for (const d of cart.items)
         await call("add_to_cart", { dish_id: d.dish_id, quantity: 0 });
-      s.filters = {};
+      s.filters = await persistPolicy({}, "reset-if-empty");
       s.waiting = false;
       return "Your cart is empty.";
     }
@@ -956,7 +1055,7 @@ export async function chat(message, s, call, emit, p) {
     const proposal = await plan(t, emit);
     if (!proposal || proposal.intent === "clarify") return wait(clarification);
     words.push(proposal.query.toLowerCase());
-    browse = proposal.intent === "browse";
+    browse = proposal.intent === "browse" || !explicitOrder;
   }
   const sort_by = /cheap|lowest price/.test(t)
     ? "price"

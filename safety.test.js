@@ -552,7 +552,17 @@ test("restaurant discovery, selection, menu and explicit add stay grounded", asy
     menu.restaurant_id,
   );
   const mismatch = await send("Show menu " + restaurants[1].restaurant_id);
-  assert.ok(!mismatch.some((e) => e.restaurantMenu || e.order || e.error));
+  assert.equal(
+    mismatch.find((e) => e.restaurantMenu)?.restaurantMenu.restaurant_id,
+    restaurants[1].restaurant_id,
+  );
+  assert.ok(!mismatch.some((e) => e.order || e.error || e.preview));
+  const otherDish = mismatch.find((e) => e.restaurantMenu).restaurantMenu
+    .dishes[0];
+  const blocked = await send("Add dish " + otherDish.dish_id);
+  assert.ok(
+    !blocked.some((e) => e.tool === "add_to_cart" || e.preview || e.order),
+  );
   assert.equal(
     (await h.post("tools/view_cart", {}, token)).items[0].dish_id,
     dish.dish_id,
@@ -658,4 +668,76 @@ test("new cravings with a nonempty cart use independent discovery limits", async
     !(await send("yes")).some((e) => e.order || e.tool === "place_order"),
   );
   assert.ok((await send("preview")).some((e) => e.preview));
+});
+
+test("independent discovery and shared safety policy across chat and tools", async (t) => {
+  const h = await harness(3195);
+  t.after(h.stop);
+  const token = await h.token({ budget: 1000 });
+  const send = (message) => h.post("chat", { message }, token);
+  const cart = () => h.post("tools/view_cart", {}, token);
+  const opts = (e) => e.find((x) => x.options)?.options;
+  assert.ok(
+    opts(await send("Something spicy under ₹200")).every(
+      (d) => d.price < 200 && d.spice >= 3,
+    ),
+  );
+  assert.ok(
+    opts(await send("Something sweet but light")).every((d) => d.spice === 0),
+  );
+  assert.ok(opts(await send("Something not spicy")).every((d) => d.spice <= 1));
+  const quick = await send("Quick meal within 20 minutes");
+  assert.ok(opts(quick).every((d) => d.eta <= 20));
+  assert.ok(!quick.some((e) => e.preview || e.tool === "add_to_cart"));
+  assert.equal((await cart()).total, 0);
+  await send("I am allergic to peanuts");
+  await assert.rejects(
+    h.post("tools/add_to_cart", { dish_id: "r3d5" }, token),
+    /allergy/i,
+  );
+  await send("new chat");
+  await assert.rejects(
+    h.post("tools/add_to_cart", { dish_id: "r3d5" }, token),
+    /allergy/i,
+  );
+  const ordered = await send("order dosa under ₹150");
+  assert.ok(ordered.some((e) => e.preview));
+  const d = (await cart()).items[0];
+  await assert.rejects(
+    h.post(
+      "tools/add_to_cart",
+      { dish_id: d.dish_id, quantity: 3, mode: "set" },
+      token,
+    ),
+    /budget/i,
+  );
+  assert.equal((await cart()).items[0].quantity, 1);
+  await send("new chat");
+  await assert.rejects(
+    h.post(
+      "tools/add_to_cart",
+      { dish_id: d.dish_id, quantity: 3, mode: "set" },
+      token,
+    ),
+    /budget/i,
+  );
+  await h.post("tools/add_to_cart", { dish_id: d.dish_id, quantity: 0 }, token);
+  assert.equal((await cart()).total, 0);
+  await h.post("tools/add_to_cart", { dish_id: d.dish_id, quantity: 3 }, token);
+  assert.equal((await cart()).items[0].quantity, 3);
+});
+
+test("shared quota atomically enforces a fixed window and resets at rollover", async () => {
+  const { consumeLimit } = await import("./limits.js");
+  const subject = "regression-policy";
+  const now = 10000000;
+  const results = await Promise.all(
+    Array.from({ length: 7 }, () =>
+      consumeLimit("regression", subject, 3, now),
+    ),
+  );
+  assert.equal(results.filter(Boolean).length, 3);
+  assert.equal(await consumeLimit("regression", subject, 3, now), false);
+  assert.equal(await consumeLimit("regression", subject, 3, now + 60000), true);
+  assert.equal(await consumeLimit("regression", "independent", 3, now), true);
 });

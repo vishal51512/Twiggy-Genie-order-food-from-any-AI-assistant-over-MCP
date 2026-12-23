@@ -8,7 +8,7 @@ RUN --mount=type=secret,id=proxy_ca if [ -f /run/secrets/proxy_ca ]; then export
 # Assemble the runtime from an explicit list, without including tests or local state.
 RUN --mount=type=bind,target=/src \
     cp -R /src/public /src/views /src/db . && \
-    cp /src/voice.js /src/db.js /src/cravings.js /src/planner.js /src/allergens.js \
+    cp /src/voice.js /src/db.js /src/limits.js /src/cravings.js /src/planner.js /src/allergens.js \
        /src/server.js /src/web-auth.js /src/commerce.js /src/catalogue.js \
        /src/fixtures.js /src/agent.js /src/client.js . && \
     chmod -R a+rX /app

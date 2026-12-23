@@ -68,7 +68,14 @@ function state(p) {
     "</span><span>₹" +
     p.budget +
     " budget</span>" +
-    p.allergens.map((a) => "<span>No " + esc(a) + "</span>").join("");
+    p.allergens.map((a) => "<span>No " + esc(a) + "</span>").join("") +
+    (p.orderPolicy?.max_price !== undefined
+      ? "<span>Order cap ₹" + p.orderPolicy.max_price + "</span>"
+      : "") +
+    (p.orderPolicy?.exclude_allergens || [])
+      .filter((a) => !p.allergens.includes(a))
+      .map((a) => "<span>Chat: no " + esc(a) + "</span>")
+      .join("");
   icons();
 }
 function receipt(c, edit = false) {
@@ -122,9 +129,13 @@ async function refresh() {
   $("counter").textContent = c.items.reduce((sum, d) => sum + d.quantity, 0);
   $("badge").textContent = $("counter").textContent;
   $("badge").hidden = !c.items.length;
-  $("spent").max = profile.budget;
+  const activeBudget = Math.min(
+    profile.budget,
+    profile.orderPolicy?.max_price ?? Infinity,
+  );
+  $("spent").max = Math.max(1, activeBudget);
   $("spent").value = c.total;
-  const left = profile.budget - c.total;
+  const left = activeBudget - c.total;
   $("remaining").textContent =
     "₹" + Math.abs(left) + (left < 0 ? " over" : " left");
   $("basket").innerHTML = !c.items.length
@@ -147,6 +158,7 @@ async function refresh() {
                 c.items.find((x) => x.dish_id === b.dataset.id).quantity +
                 Number(b.dataset.change),
             });
+            state(await api("profile"));
             await refresh();
             $("messages")
               .querySelectorAll("button")
@@ -337,6 +349,7 @@ async function ask(message, displayMessage = message) {
       );
     if (voice && !recording && answer && window.speechSynthesis)
       speechSynthesis.speak(new SpeechSynthesisUtterance(answer.textContent));
+    state(await api("profile"));
     await refresh();
   } catch (e) {
     trace.remove();

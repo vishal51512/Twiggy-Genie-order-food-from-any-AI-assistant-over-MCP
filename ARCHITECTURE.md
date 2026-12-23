@@ -46,3 +46,12 @@ The simulator derives status from elapsed time. In a long-running service it tic
 The browser authenticates with an HttpOnly, SameSite=Lax session cookie, marked Secure over HTTPS. Browser writes check the request origin. The external MCP endpoint requires bearer authentication. The evaluation route intentionally provisions guest accounts without an identity check.
 
 When transcription is enabled, the client sends recorded audio through the authenticated voice endpoint to Groq. A transcript populates the editable message field. The user must send the message separately. Optional spoken replies use browser speech synthesis.
+
+
+## Shared policy and discovery hardening
+
+Discovery is non-mutating with or without an existing cart. Its query budget, ETA and taste are independent of prior searches; only explicit refinements inherit a search. Selecting a current grounded option can add a dish, but alternate restaurants remain browse-only until the user clears the previous restaurant's cart. The commerce service independently enforces the saved profile and explicit chat-stated order policy stored in the private profile record. Personal restrictions survive new chat sessions; saving preferences explicitly replaces them, and clearing a basket or placing an order releases basket-only limits. A policy change invalidates an existing approval, and reductions remain possible to recover an incompatible basket.
+
+Public guest provisioning and authenticated chat, MCP, tool and voice requests have atomic PostgreSQL fixed-window quotas. The private counter table stores hashed subjects, not raw IPs, and incoming serverless traffic claims periodic expiry cleanup. User accounts and receipts are not deleted by this cleanup. Idle status streams poll every four seconds and active orders every second. Production chat completion logs contain tool/model call counts, token usage and duration, not message content or credentials. See the versioned SQL migration for managed PostgreSQL deployments.
+
+The CI workflow runs unit/integration tests, 40 synthetic intent checks, and 108 independent synthetic multi-turn scenario cases. These are rules-only and separate from the organizer's private 40 cases, the Groq-enabled deployment, and any hidden judge evaluation.

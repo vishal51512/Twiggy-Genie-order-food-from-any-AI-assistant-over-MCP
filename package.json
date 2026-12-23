@@ -8,7 +8,8 @@
     "start": "node server.js",
     "eval": "node eval.js",
     "smoke": "node smoke.js",
-    "verify": "node verify.js"
+    "verify": "node verify.js",
+    "check:dialogue": "node scripts/check-dialogue.js"
   },
   "repository": {
     "type": "git",

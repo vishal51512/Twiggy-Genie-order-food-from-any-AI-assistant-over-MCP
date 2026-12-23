@@ -158,6 +158,89 @@ export const specs = {
   ],
   cancel_order: ["Cancel before preparation begins.", order, receipt],
 };
+// Chat restrictions are account-scoped until the meal is cleared (basket limits)
+// or preferences are explicitly saved (diet/allergies). Keep them inside the
+// existing private profile record so older deployments/schema remain compatible.
+const dietRank = { nonveg: 0, eggetarian: 1, veg: 2, jain: 3 };
+const personalKeys = ["diet", "veg", "exclude_allergens"];
+const basketKeys = [
+  "max_price",
+  "max_eta",
+  "min_spice",
+  "max_spice",
+  "min_rating",
+];
+function mergePersonal(previous, patch) {
+  const result = { ...previous };
+  if (
+    patch.diet &&
+    (!result.diet || dietRank[patch.diet] > dietRank[result.diet])
+  )
+    result.diet = patch.diet;
+  if (patch.veg) result.veg = true;
+  if (patch.exclude_allergens?.length)
+    result.exclude_allergens = [
+      ...new Set([
+        ...(result.exclude_allergens || []),
+        ...patch.exclude_allergens,
+      ]),
+    ];
+  return result;
+}
+function pickKeys(obj, keys) {
+  return Object.fromEntries(
+    keys.filter((key) => obj[key] !== undefined).map((key) => [key, obj[key]]),
+  );
+}
+export async function updateOrderPolicy(user, patch, mode = "personal") {
+  return transaction(async () => {
+    const row = await db
+      .prepare(
+        "SELECT profile,cart FROM twiggy_private.users WHERE id=? FOR UPDATE",
+      )
+      .get(user);
+    check(row, "Account not found");
+    const p = JSON.parse(row.profile),
+      old = p.orderPolicy || {};
+    let next = mergePersonal(old, pickKeys(patch, personalKeys));
+    if (mode === "basket") {
+      Object.assign(next, pickKeys(patch, basketKeys));
+      if (patch.min_spice !== undefined) delete next.max_spice;
+      if (patch.max_spice !== undefined) delete next.min_spice;
+    } else if (
+      mode === "reset-if-empty" &&
+      !Object.keys(JSON.parse(row.cart)).length
+    ) {
+      next = pickKeys(next, personalKeys);
+    }
+    if (JSON.stringify(next) !== JSON.stringify(old)) {
+      p.orderPolicy = next;
+      await db
+        .prepare(
+          "UPDATE twiggy_private.users SET profile=?,preview=NULL WHERE id=?",
+        )
+        .run(JSON.stringify(p), user);
+    }
+    return next;
+  });
+}
+function policyDish(d, p, { basket = false } = {}) {
+  const policy = p.orderPolicy || {};
+  return (
+    safe(d, p.diet, p.allergens) &&
+    safe(d, policy.diet || "nonveg", policy.exclude_allergens || []) &&
+    (!policy.veg || d.veg) &&
+    (!basket ||
+      (d.eta <= (policy.max_eta ?? Infinity) &&
+        d.spice >= (policy.min_spice ?? 0) &&
+        d.spice <= (policy.max_spice ?? 5) &&
+        d.rating >= (policy.min_rating ?? 0)))
+  );
+}
+function resetBasketPolicy(p) {
+  if (p.orderPolicy) p.orderPolicy = pickKeys(p.orderPolicy, personalKeys);
+  return JSON.stringify(p);
+}
 const byId = new Map(
   restaurants.flatMap((r) => r.dishes.map((d) => [d.dish_id, d])),
 );
@@ -197,6 +280,7 @@ async function run(user, name, a) {
   check(row, "Account not found");
   const p = JSON.parse(row.profile),
     lines = JSON.parse(row.cart),
+    originalLines = { ...lines },
     preview = JSON.parse(row.preview);
   const pin = deliveryPin(p.address);
   const local = restaurants
@@ -208,7 +292,7 @@ async function run(user, name, a) {
     dishes: r.dishes.filter(
       (d) =>
         fitsTaste(d, r.cuisine, a.taste) &&
-        safe(d, p.diet, p.allergens) &&
+        policyDish(d, p) &&
         safe(d, a.diet || "nonveg", a.exclude_allergens || []) &&
         (!a.veg || d.veg) &&
         d.price <= Math.min(p.budget, a.max_price ?? Infinity) &&
@@ -310,12 +394,21 @@ async function run(user, name, a) {
   if (pin && r)
     for (const item of items)
       item.eta = item.prep_minutes + Math.ceil(r.distance_km * 3);
+  const reducing =
+    name === "add_to_cart" &&
+    !a.replace_id &&
+    !a.additional?.length &&
+    Object.entries(lines).every(([id, q]) => q <= (originalLines[id] || 0));
   for (const d of items) {
     check(
       d.restaurant_id === r.restaurant_id,
       "Choose one restaurant per order",
     );
-    check(safe(d, p.diet, p.allergens), "Diet or allergy conflict");
+    if (name !== "view_cart" && !reducing)
+      check(
+        policyDish(d, p, { basket: true }),
+        "Diet, allergy or active order limit conflict",
+      );
     check(d.quantity <= 99, "Quantity too high");
   }
   const total = items.reduce((s, d) => s + d.price * d.quantity, 0),
@@ -325,7 +418,9 @@ async function run(user, name, a) {
       restaurant: r?.name || "",
       eta: Math.max(0, ...items.map((d) => d.eta)),
     };
-  check(total <= p.budget, "Above your ₹" + p.budget + " budget");
+  const cap = Math.min(p.budget, p.orderPolicy?.max_price ?? Infinity);
+  if (name !== "view_cart" && !reducing)
+    check(total <= cap, "Above your ₹" + cap + " active order budget");
   if (name === "add_to_cart") {
     await db
       .prepare(
@@ -333,8 +428,14 @@ async function run(user, name, a) {
       )
       .run(user, r?.restaurant_id ?? "");
     await db
-      .prepare("UPDATE twiggy_private.users SET cart=?,preview=NULL WHERE id=?")
-      .run(JSON.stringify(lines), user);
+      .prepare(
+        "UPDATE twiggy_private.users SET cart=?,preview=NULL,profile=? WHERE id=?",
+      )
+      .run(
+        JSON.stringify(lines),
+        items.length ? JSON.stringify(p) : resetBasketPolicy(p),
+        user,
+      );
   }
   if (["view_cart", "add_to_cart"].includes(name)) return result;
   check(items.length, "Cart is empty");
@@ -374,9 +475,9 @@ async function run(user, name, a) {
     .run(id, user, Date.now(), "PLACED", JSON.stringify(summary));
   await db
     .prepare(
-      "UPDATE twiggy_private.users SET cart='{}',preview=NULL WHERE id=?",
+      "UPDATE twiggy_private.users SET cart='{}',preview=NULL,profile=? WHERE id=?",
     )
-    .run(user);
+    .run(resetBasketPolicy(p), user);
   await db
     .prepare("DELETE FROM twiggy_private.invites WHERE owner=?")
     .run(user);
@@ -439,8 +540,17 @@ export async function group(user, action, args) {
       const remaining = JSON.parse(owner.profile).budget - basket.total;
       const menu = await run(invite.owner, "get_menu", {
         restaurant_id: invite.restaurant,
-        diet: guest.diet,
-        exclude_allergens: guest.allergens,
+        diet: guest.orderPolicy?.veg
+          ? guest.diet === "jain" || guest.orderPolicy.diet === "jain"
+            ? "jain"
+            : "veg"
+          : dietRank[guest.orderPolicy?.diet] > dietRank[guest.diet]
+            ? guest.orderPolicy.diet
+            : guest.diet,
+        exclude_allergens: [
+          ...guest.allergens,
+          ...(guest.orderPolicy?.exclude_allergens || []),
+        ],
         max_price: Math.min(guest.budget, remaining),
       });
       check(menu.open, "Restaurant closed");

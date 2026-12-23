@@ -39,6 +39,7 @@ if (url) {
   try {
     if (process.env.TWIGGY_SCHEMA_MANAGED === "1") {
       await client.query("SELECT 1 FROM twiggy_private.chat_state LIMIT 0");
+      await client.query("SELECT 1 FROM twiggy_private.request_limits LIMIT 0");
     } else {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(71645216)");

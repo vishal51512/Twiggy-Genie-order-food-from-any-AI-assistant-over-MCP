@@ -140,13 +140,15 @@ export function inferCraving(t, previous, hasNamedDish) {
   if (!taste && (broad.test(t) || t === "savory" || t === "savoury"))
     taste = /\b(?:savou?ry|salty|namkeen)\b/.test(t)
       ? "savory"
-      : /\bspicy\b/.test(t)
-        ? "spicy"
-        : /\b(?:mild|not spicy|light|lighter|crispy|crunchy)\b/.test(t)
-          ? "mild"
-          : /\b(?:fruity|refreshing|creamy)\b/.test(t)
-            ? "sweet"
-            : null;
+      : /\b(?:not spicy|less spicy|no spice|non.spicy|mild)\b/.test(t)
+        ? "mild"
+        : /\bspicy\b/.test(t)
+          ? "spicy"
+          : /\b(?:light|lighter|crispy|crunchy)\b/.test(t)
+            ? "mild"
+            : /\b(?:fruity|refreshing|creamy)\b/.test(t)
+              ? "sweet"
+              : null;
   const isRefinement =
     /^(?:(?:can you )?make (?:it|that) (?:more |less )?|can you show me |something (?:more )?|show me |i want |maybe |more |a bit |a little |a |less )?(?:fruity|fruit.?based|creamy|traditional|chocolatey|light(?:er)?|crunchy|crispy|not too sweet|sweet|savou?ry|milder|spicier|cheaper)(?:\b|$)/.test(
       t,
