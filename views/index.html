@@ -25,8 +25,14 @@
       <div class="space"></div>
       <button id="history">
         <i data-lucide="receipt-text"></i><span>Orders</span></button
-      ><button id="cartBtn" aria-label="Cart">
-        <i data-lucide="shopping-bag"></i></button
+      ><button
+        id="cartBtn"
+        aria-label="Cart"
+        aria-controls="cart"
+        aria-expanded="false"
+      >
+        <i data-lucide="shopping-bag"></i
+        ><span id="badge" hidden></span></button
       ><button id="account" aria-label="Profile">
         <i data-lucide="user-round"></i>
       </button>
@@ -34,6 +40,9 @@
     <main>
       <section>
         <nav>
+          <button class="browse" data-ask="Recommend restaurants">
+            <i data-lucide="store"></i>Browse restaurants
+          </button>
           <button id="reset"><i data-lucide="square-pen"></i>New chat</button
           ><button
             id="sound"
@@ -47,9 +56,7 @@
           <div id="welcome">
             <div class="art genie"></div>
             <h1>What are you <em>craving?</em></h1>
-            <p>
-              Tell me your mood, budget or cravings. I’ll find the perfect meal.
-            </p>
+            <p>Tell me your budget, tastes or delivery time.</p>
             <div class="cards">
               <button data-ask="Spicy biryani under ₹300">
                 Spicy<br />biryani<i data-lucide="arrow-up-right"></i>
@@ -75,8 +82,6 @@
               <i data-lucide="timer"></i>Under 20 min</button
             ><button data-ask="Something sweet but light">
               <i data-lucide="ice-cream-bowl"></i>Sweet &amp; light</button
-            ><button data-ask="Recommend restaurants">
-              <i data-lucide="utensils"></i>Browse restaurants</button
             ><button data-ask="Show menu">
               <i data-lucide="book-open"></i>Menu</button
             ><button id="meal" data-ask="Suggest dinner">
@@ -87,7 +92,7 @@
           <form id="composer">
             <input
               id="prompt"
-              placeholder="Ask Genie for anything you're craving..."
+              placeholder="Ask Genie for a meal…"
               aria-label="Message Genie"
               autocomplete="off"
               required
@@ -115,7 +120,7 @@
           >
         </footer>
       </section>
-      <aside>
+      <aside id="cart" aria-label="Your cart">
         <div class="row title">
           <i data-lucide="shopping-bag"></i>Your cart <span id="counter">0</span
           ><button id="hideCart" aria-label="Close cart">
@@ -123,6 +128,17 @@
           </button>
         </div>
         <div id="basket"></div>
+        <div class="budget">
+          <div class="row">
+            Meal budget <strong id="remaining" aria-live="polite"></strong>
+          </div>
+          <progress
+            id="spent"
+            aria-label="Budget used"
+            value="0"
+            max="1"
+          ></progress>
+        </div>
         <div class="prefs">
           <div class="row">
             <i data-lucide="sliders-horizontal"></i>Your preferences<button
@@ -165,9 +181,11 @@
           />
         </svg>
         <h3>Your cart is empty</h3>
-        <p>Items you add with Genie<br />will show up here.</p>
-      </div></template
-    >
+        <p>Choose a dish to get started.</p>
+        <button data-ask="Show menu" class="explore">
+          Explore menus<i data-lucide="arrow-right"></i>
+        </button></div
+    ></template>
     <dialog id="modal">
       <button id="closeBtn" aria-label="Close"><i data-lucide="x"></i></button>
       <div id="body"></div>

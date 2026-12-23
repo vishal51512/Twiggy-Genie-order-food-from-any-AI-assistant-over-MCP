@@ -23,6 +23,16 @@ try {
     await member.locator("#auth-submit").click();
   };
   await member.goto(h.base + "/signup");
+  await member.getByRole("button", { name: "Show password" }).click();
+  assert.equal(
+    await member.locator("#auth-password").getAttribute("type"),
+    "text",
+  );
+  await member.getByRole("button", { name: "Hide password" }).click();
+  assert.equal(
+    await member.locator("#auth-password").getAttribute("type"),
+    "password",
+  );
   await signIn();
   await member.waitForURL("**/preferences");
   await member.locator("#city").selectOption("Pune");
@@ -79,6 +89,20 @@ try {
   await checkSuggestions();
   await page.screenshot({ path: "/tmp/m.png" });
   await page.locator(".cards button").first().click();
+  await page.locator("#badge").waitFor({ timeout: 5000 });
+  await page.locator("#cartBtn").click();
+  assert.equal(await page.locator("#badge").textContent(), "1");
+  assert.equal(
+    await page.evaluate(() => document.activeElement.id),
+    "hideCart",
+  );
+  const left = await page.locator("#spent").evaluate((el) => el.max - el.value);
+  assert.equal(
+    await page.locator("#remaining").textContent(),
+    "₹" + left + " left",
+  );
+  await page.keyboard.press("Escape");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "cartBtn");
   await page.locator("[data-ask=yes]").click({ timeout: 5000 });
   await page.getByText(/Order placed/).waitFor({ timeout: 5000 });
   await page.getByText(/Order update · ACCEPTED/).waitFor({ timeout: 10000 });

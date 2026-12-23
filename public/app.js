@@ -120,6 +120,13 @@ async function refresh() {
   }
   currentCart = signature;
   $("counter").textContent = c.items.reduce((sum, d) => sum + d.quantity, 0);
+  $("badge").textContent = $("counter").textContent;
+  $("badge").hidden = !c.items.length;
+  $("spent").max = profile.budget;
+  $("spent").value = c.total;
+  const left = profile.budget - c.total;
+  $("remaining").textContent =
+    "₹" + Math.abs(left) + (left < 0 ? " over" : " left");
   $("basket").innerHTML = !c.items.length
     ? $("empty").innerHTML
     : receipt(c, true) +
@@ -172,7 +179,7 @@ async function ask(message, displayMessage = message) {
   if (!message.trim() || busy) return;
   busy = true;
   $("send").disabled = true;
-  aside.classList.remove("show");
+  toggleCart(false);
   $("messages")
     .querySelectorAll("button")
     .forEach((b) => b.remove());
@@ -451,8 +458,22 @@ $("edit").onclick =
   $("account").onclick =
   $("locationBtn").onclick =
     () => settings();
-$("cartBtn").onclick = () => aside.classList.add("show");
-$("hideCart").onclick = () => aside.classList.remove("show");
+const mobile = matchMedia("(max-width: 900px)");
+function toggleCart(open) {
+  if (aside.classList.contains("show") === open) return;
+  aside.classList.toggle("show", open);
+  $("cartBtn").setAttribute("aria-expanded", String(open));
+  for (const region of document.querySelectorAll("header, main > section"))
+    region.inert = open;
+  if (open) $("hideCart").focus();
+  else if (mobile.matches) $("cartBtn").focus();
+}
+$("cartBtn").onclick = () => toggleCart(true);
+$("hideCart").onclick = () => toggleCart(false);
+mobile.addEventListener("change", () => toggleCart(false));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("modal").open) toggleCart(false);
+});
 $("sound").onclick = () => {
   voice = !voice;
   $("sound").innerHTML =
@@ -713,10 +734,10 @@ function configureCataloguePrompts(source) {
   // grounded in the current city, saved diet, allergies and budget.
   cards[0].dataset.ask = "Show me something spicy under ₹300";
   cards[0].innerHTML =
-    'Spicy<br>picks<i data-lucide="arrow-up-right"></i><div class="art rice"></div>';
+    'Spicy picks<br>under ₹300<i data-lucide="arrow-up-right"></i><div class="art rice"></div>';
   cards[1].dataset.ask = "Show me something under ₹250";
   cards[1].innerHTML =
-    'Budget picks<br>under ₹250<i data-lucide="arrow-up-right"></i><div class="budget-art" aria-hidden="true"><i data-lucide="wallet"></i></div>';
+    'Budget picks<br>under ₹250<i data-lucide="arrow-up-right"></i><div class="budget-art" aria-hidden="true"></div>';
   cards[2].dataset.ask = "Show me something mild";
   cards[2].innerHTML =
     'Something<br>mild<i data-lucide="arrow-up-right"></i><div class="art salad"></div>';

@@ -8,8 +8,25 @@ if (/^#group=[a-f0-9]{64}$/.test(hash))
   sessionStorage.setItem("twiggyGroup", hash);
 q(mode + "-tab").setAttribute("aria-current", "page");
 for (const key of ["login", "signup"]) q(key + "-tab").search = "?switch=1";
-q("auth-heading").textContent = label;
-q("auth-submit").textContent = label;
+q("action").textContent = label;
+if (signup) {
+  q("auth-heading").textContent = "Create an account";
+  q("subtitle").textContent = "Save your preferences and past orders.";
+}
+const password = q("auth-password");
+const reveal = q("reveal");
+reveal.onclick = () => {
+  const visible = password.type === "password";
+  password.type = visible ? "text" : "password";
+  reveal.setAttribute(
+    "aria-label",
+    visible ? "Hide password" : "Show password",
+  );
+  reveal.innerHTML = visible
+    ? '<i data-lucide="eye-off"></i>'
+    : '<i data-lucide="eye"></i>';
+  lucide.createIcons();
+};
 q("auth-password").autocomplete = signup ? "new-password" : "current-password";
 q("password-hint").hidden = !signup;
 document.title = label + " | Twiggy Genie";
@@ -51,3 +68,4 @@ form.onsubmit = (e) => {
   enter(mode, Object.fromEntries(new FormData(form)));
 };
 q("guest").onclick = () => enter("guest", {});
+lucide.createIcons();

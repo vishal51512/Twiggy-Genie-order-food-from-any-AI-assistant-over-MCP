@@ -5,59 +5,98 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Sign in | Twiggy Genie</title>
     <link rel="stylesheet" href="/auth.css" />
+    <script defer src="/icons.js"></script>
     <script defer src="/auth.js"></script>
   </head>
   <body class="auth-page">
     <main class="auth-box">
+      <div class="brand">
+        <svg width="35" height="38" viewBox="0 0 40 40" fill="#078658">
+          <path
+            d="M17 4Q19 4 20 10Q22 18 32 19Q38 21 32 23Q22 24 20 33Q18 41 15 33Q13 24 5 23Q-3 21 5 19Q13 17 15 9Q16 4 17 4"
+          />
+          <path d="M32 0Q33 8 40 8Q33 9 32 16Q31 9 24 8Q31 7 32 0" /></svg
+        >Twiggy<span>Genie</span>
+      </div>
       <section class="intro" aria-labelledby="brand">
-        <p class="label">THE FOOD ORDERING SIMULATOR</p>
-        <h1 id="brand">Twiggy <span>Genie</span></h1>
+        <div class="orbit" aria-hidden="true">
+          <div class="mascot"></div>
+          <div class="dish first"></div>
+          <div class="dish last"></div>
+          <svg viewBox="0 0 400 300" fill="none" stroke-linecap="round">
+            <path
+              d="M63 83l-21 -5m34 -11l-15 -20m34 10l-4 -21M315 221l12 18m0 -31l24 10"
+              stroke="#09835a"
+              stroke-width="5"
+            />
+            <path
+              fill="#ffae1c"
+              d="M323 95q1 22 22 23-21 2-22 24-3-22-23-24 20-2 23-23M77 193q1 16 16 17-15 1-16 17-1-16-17-17 16-1 17-17"
+            />
+          </svg>
+        </div>
+        <h1 id="brand">Good food,<br /><em>one chat away.</em></h1>
         <p>
-          Tell Genie what you’re craving. Review your cart, then decide whether
-          to order.
+          Tell Genie what you’re craving. Explore nearby menus and review your
+          cart before you order.
         </p>
       </section>
       <section class="auth-panel" aria-labelledby="auth-heading">
+        <h2 id="auth-heading">Welcome back</h2>
+        <p id="subtitle">Log in to pick up where you left off.</p>
         <nav aria-label="Account">
           <a href="/login" id="login-tab">Log in</a>
           <a href="/signup" id="signup-tab">Sign up</a>
         </nav>
-        <h2 id="auth-heading">Log in</h2>
+
         <form id="auth-form" method="post" action="/api/web/login">
           <label for="auth-email">Email address</label>
-          <input
-            id="auth-email"
-            name="email"
-            type="email"
-            autocomplete="email"
-            required
-            maxlength="250"
-          />
+          <div class="field">
+            <i data-lucide="mail"></i
+            ><input
+              placeholder="you@example.com"
+              id="auth-email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              required
+              maxlength="250"
+            />
+          </div>
           <label for="auth-password">Password</label>
-          <input
-            id="auth-password"
-            name="password"
-            type="password"
-            autocomplete="current-password"
-            required
-            minlength="8"
-            maxlength="100"
-          />
+          <div class="field">
+            <i data-lucide="lock-keyhole"></i
+            ><input
+              placeholder="Enter your password"
+              id="auth-password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+              minlength="8"
+              maxlength="100"
+            /><button type="button" id="reveal" aria-label="Show password">
+              <i data-lucide="eye"></i>
+            </button>
+          </div>
           <p class="hint" id="password-hint" hidden>
             Use at least 8 characters. Please use a test password for this demo.
           </p>
           <p id="auth-error" role="alert"></p>
-          <button class="primary" id="auth-submit" type="submit">Log in</button>
+          <button class="primary" id="auth-submit" type="submit">
+            <span id="action">Log in</span><i data-lucide="arrow-right"></i>
+          </button>
         </form>
+        <div class="divider">or</div>
         <a class="secondary google" id="google-login" href="/auth/google" hidden
           >Continue with Google</a
         >
         <button id="guest" class="secondary" type="button">
-          Try as a guest
+          <i data-lucide="user-round"></i>Try as a guest
         </button>
         <p class="hint">
-          No real orders or payments. Demo sessions and orders may reset when
-          the host restarts.
+          <i data-lucide="shield-check"></i> Demo only. No real orders or
+          payments. Sessions may reset.
         </p>
       </section>
     </main>
