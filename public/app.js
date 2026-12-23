@@ -224,8 +224,11 @@ async function ask(message, displayMessage = message) {
             .map(
               (d, i) =>
                 '<button data-ask="' +
-                ["first", "second", "third"][i] +
-                '">+ ' +
+                (d.discovery
+                  ? "choose suggestion " + esc(d.dish_id)
+                  : ["first", "second", "third"][i]) +
+                '">' +
+                (d.discovery && !d.can_add ? "Explore " : "+ ") +
                 esc(d.name) +
                 "</button>",
             )

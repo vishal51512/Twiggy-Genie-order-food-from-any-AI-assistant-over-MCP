@@ -607,3 +607,55 @@ test("chat restrictions, incomplete requests and declined limits block unsafe pr
   assert(!(await ask("preview")).some((e) => e.preview));
   assert(!(await ask("yes")).some((e) => e.order));
 });
+
+test("new cravings with a nonempty cart use independent discovery limits", async (t) => {
+  const h = await harness(3152);
+  t.after(h.stop);
+  const token = await h.token({ budget: 1000, allergens: ["peanut"] });
+  const send = (message) => h.post("chat", { message }, token);
+  const cart = () => h.post("tools/view_cart", {}, token);
+  await h.post("tools/add_to_cart", { dish_id: "r1d1" }, token);
+  const original = await cart();
+  assert.equal(original.total, 229);
+  assert.ok((await send("preview")).some((e) => e.preview));
+  const spicy = (await send("Something spicy under ₹200")).find(
+    (e) => e.options,
+  )?.options;
+  assert.ok(spicy?.length);
+  assert.ok(
+    spicy.every(
+      (d) =>
+        d.price < 200 &&
+        d.spice >= 3 &&
+        d.veg &&
+        !d.allergens.includes("peanut"),
+    ),
+  );
+  assert.deepEqual(await cart(), original);
+  const quick = (await send("Quick meal within 20 minutes")).find(
+    (e) => e.options,
+  )?.options;
+  assert.ok(quick?.length);
+  assert.ok(quick.every((d) => d.eta <= 20));
+  const sweet = (await send("Something sweet but light")).find(
+    (e) => e.options,
+  )?.options;
+  assert.ok(sweet?.length && sweet.every((d) => d.restaurant_id !== "r1"));
+  assert.ok(
+    sweet.every(
+      (d) => d.spice === 0 && d.veg && !d.allergens.includes("peanut"),
+    ),
+  );
+  assert.deepEqual(await cart(), original);
+  const attempt = await send("choose suggestion " + sweet[0].dish_id);
+  assert.match(
+    attempt.map((e) => e.text || "").join(""),
+    /clear your cart first/i,
+  );
+  assert.ok(!attempt.some((e) => e.tool === "add_to_cart" || e.preview));
+  assert.deepEqual(await cart(), original);
+  assert.ok(
+    !(await send("yes")).some((e) => e.order || e.tool === "place_order"),
+  );
+  assert.ok((await send("preview")).some((e) => e.preview));
+});

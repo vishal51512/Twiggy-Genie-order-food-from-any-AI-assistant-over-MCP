@@ -175,7 +175,9 @@ export async function chat(message, s, call, emit, p) {
     craving: previousCraving,
     restaurantOptions,
     menuOptions,
+    discovery: previousDiscovery,
   } = s;
+  s.discovery = null;
   s.craving = null;
   s.editRequest = null;
   s.pending = null;
@@ -263,6 +265,199 @@ export async function chat(message, s, call, emit, p) {
   if (/vegan|keto|halal|kosher/.test(t))
     return "I can’t verify that dietary requirement from this menu. Nothing was added.";
   let cart = await call("view_cart");
+  const requested = constraints(t);
+  // A craving is a recommendation, not an instruction to re-price or edit
+  // an existing basket. Keep discovery filters separate from checkout limits.
+  // Personal dietary/allergy restrictions still apply to both scopes.
+  const pickDiscovery = t.match(/^choose suggestion ([a-z0-9_-]+)$/);
+  const discoveryOrdinal = t.match(
+    /^(?:add |get |order |i want )?(?:the )?(first|second|third|1|2|3)(?: one)?$/,
+  )?.[1];
+  if (pickDiscovery || (previousDiscovery && discoveryOrdinal)) {
+    const dish = pickDiscovery
+      ? previousDiscovery?.choices?.find(
+          (d) => d.dish_id.toLowerCase() === pickDiscovery[1],
+        )
+      : previousDiscovery?.choices?.[
+          ({ first: 1, second: 2, third: 3 }[discoveryOrdinal] ??
+            Number(discoveryOrdinal)) - 1
+        ];
+    if (!dish)
+      return "Please request fresh recommendations before selecting a dish.";
+    if (cart.items.length && cart.items[0].restaurant_id !== dish.restaurant_id)
+      return (
+        "That dish is from " +
+        dish.restaurant +
+        ". Your current cart is from " +
+        cart.restaurant +
+        ". Clear your cart first if you want to switch. I haven’t changed anything."
+      );
+    const menu = await call("get_menu", {
+      ...previousDiscovery.lookup,
+      restaurant_id: dish.restaurant_id,
+    });
+    const current =
+      menu.open && menu.dishes.find((d) => d.dish_id === dish.dish_id);
+    if (!current)
+      return "That dish is no longer available within your limits. Nothing was added.";
+    const basket = s.filters || {};
+    const total = cart.total + current.price;
+    if (
+      total > p.budget ||
+      !compatible({ total, items: [...cart.items, current] }, basket)
+    )
+      return "Adding that dish would conflict with your existing cart limits. Nothing was added.";
+    await call("add_to_cart", { dish_id: dish.dish_id, quantity: 1 });
+    s.waiting = false;
+    return review();
+  }
+  const discoveryRefinement =
+    previousDiscovery &&
+    /^(?:(?:can you )?make (?:it|that) (?:more |less )?(?:creamy|fruity|lighter|light|sweet|milder|spicier|cheaper|crunchy|crispy)|(?:more |less |only )?(?:creamy|fruity|lighter|light|sweet|milder|spicier|cheaper|crunchy|crispy)|within |under |below |\d+\s*min)/.test(
+      t,
+    ) &&
+    !/\b(?:add|order|buy|remove|swap|replace|quantity|cart)\b/.test(t);
+  const discoveryRequest =
+    cart.items.length > 0 &&
+    !/\b(?:add|order|buy|remove|swap|replace|quantity|cart|instead)\b/.test(
+      t,
+    ) &&
+    (discoveryRefinement ||
+      /\b(?:something|anything|crav(?:e|ing)|quick meal|fast meal|recommend dishes|suggest dinner|suggest lunch|suggest a meal)\b/.test(
+        t,
+      ));
+  if (discoveryRequest) {
+    const personal = {};
+    for (const key of ["diet", "veg", "exclude_allergens"])
+      if (requested[key] !== undefined) personal[key] = requested[key];
+    // Never drop a newly stated allergy or diet restriction from the basket.
+    s.filters = merge(s.filters || {}, personal);
+    const inherited = {};
+    for (const key of ["diet", "veg", "exclude_allergens"])
+      if (s.filters[key] !== undefined) inherited[key] = s.filters[key];
+    const f = merge(
+      merge(inherited, discoveryRefinement ? previousDiscovery.filters : {}),
+      requested,
+    );
+    // An item-specific price cap cannot be reduced by the cost of the existing cart.
+    const remaining = Math.max(0, p.budget - cart.total);
+    const itemCap = Math.min(p.budget, f.max_price ?? Infinity);
+    const tasteHint = inferCraving(
+      t,
+      discoveryRefinement ? previousDiscovery.craving : null,
+      false,
+    );
+    const mixed = inferMixedCraving(t);
+    if (mixed?.clarify) return mixed.clarify + " Nothing was added.";
+    const interpreted = tasteHint
+      ? await planCraving(message, tasteHint, emit)
+      : null;
+    const taste =
+      tasteHint?.taste === "any"
+        ? interpreted?.taste || "any"
+        : tasteHint?.taste;
+    const style =
+      tasteHint?.style !== "any"
+        ? tasteHint?.style
+        : interpreted?.style || "any";
+    if (mixed?.labels?.includes("spicy")) delete f.min_spice;
+    const sort_by = /quick|fast|\d+\s*min/.test(t)
+      ? "eta"
+      : /cheap|lowest price/.test(t)
+        ? "price"
+        : "rating";
+    const filter = {
+      ...f,
+      max_price: itemCap,
+      sort_by,
+      ...(mixed?.desserts
+        ? { taste: "sweet" }
+        : !mixed && taste && taste !== "any"
+          ? { taste }
+          : {}),
+    };
+    const rows = (await call("search_restaurants", filter)).restaurants
+      .filter((r) => r.open)
+      .flatMap((r) =>
+        r.dishes.map((d) => ({
+          ...d,
+          restaurant: r.name,
+          cuisine: r.cuisine,
+          quantity: 1,
+        })),
+      );
+    const mixedRank = mixed?.labels
+      ? rankMixedCravings(rows, mixed.labels, sort_by)
+      : null;
+    const flavorRank =
+      !mixedRank && taste && taste !== "any"
+        ? rankCravings(rows, taste, style || "any", sort_by)
+        : null;
+    let choices = mixedRank
+      ? mixedRank.choices
+      : flavorRank
+        ? flavorRank.options
+        : rows
+            .sort((a, b) =>
+              sort_by === "eta"
+                ? a.eta - b.eta
+                : sort_by === "price"
+                  ? a.price - b.price
+                  : b.rating - a.rating,
+            )
+            .filter((d, i, a) => a.findIndex((x) => x.name === d.name) === i)
+            .slice(0, 3)
+            .map((d) => ({ ...d, reason: "matching menu option" }));
+    const basket = s.filters || {};
+    choices = choices.map((d) => ({
+      ...d,
+      discovery: true,
+      can_add:
+        d.restaurant_id === cart.items[0].restaurant_id &&
+        d.price <= remaining &&
+        compatible(
+          { total: cart.total + d.price, items: [...cart.items, d] },
+          basket,
+        ),
+    }));
+    s.discovery = {
+      choices,
+      filters: f,
+      lookup: filter,
+      craving: taste ? { taste, style: style || "any" } : null,
+    };
+    if (!choices.length) {
+      const limit =
+        f.max_eta != null ? " within " + f.max_eta + " minutes" : "";
+      return (
+        "I couldn't find a matching dish" +
+        limit +
+        " in " +
+        p.city +
+        " with those limits. Your ₹" +
+        cart.total +
+        " cart is unchanged. Try a different craving or delivery time."
+      );
+    }
+    emit({ options: choices });
+    return (
+      (mixedRank && !mixedRank.exact
+        ? "No single dish matched all those flavors. Here are separate options in "
+        : flavorRank && style && style !== "any" && !flavorRank.styleMatched
+          ? "No exact style match, but these fit your other limits in "
+          : "Here are matching dishes in ") +
+      p.city +
+      ":\n" +
+      choices.map(pList).join("\n") +
+      "\nYour current cart is unchanged (₹" +
+      remaining +
+      " of your saved budget left)." +
+      (choices.some((d) => d.restaurant_id !== cart.items[0].restaurant_id)
+        ? " To order from another restaurant, clear your current cart first."
+        : "") +
+      "\nWhich would you like to explore?"
+    );
+  }
   const f = merge(
     cart.items.length || s.waiting ? s.filters : {},
     constraints(t),
