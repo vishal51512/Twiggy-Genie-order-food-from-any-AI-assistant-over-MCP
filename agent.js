@@ -13,6 +13,13 @@ const numbers = {
   three: 3,
   four: 4,
   five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
   ek: 1,
   do: 2,
   teen: 3,
@@ -23,7 +30,7 @@ function quantity(t) {
     "",
   );
   const word = clean.match(
-    /\b(\d+|one|two|three|four|five|ek|teen)\b|\bdo\b(?! you| i| not| we)/,
+    /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|ek|teen)\b|\bdo\b(?! you| i| not| we)/,
   )?.[0];
   return word ? (numbers[word] ?? Number(word)) : undefined;
 }
@@ -52,7 +59,11 @@ function constraints(t) {
     f.veg = true;
   const avoid =
     /\b(?:peanuts?|groundnuts?|moongphali|tree[ -]?nuts?|nuts?|soy(?:a|beans?)?|dairy|milk|eggs?|gluten|wheat|cashews?|shellfish|seafood|fish|sesame|prawns?|shrimp|almonds?|walnuts?|lactose)\b/g;
-  if (/no |without|allerg|free|avoid|nahi|don't want/.test(t))
+  if (
+    /no |without|allerg|intoleran|sensitive to|free|avoid|nahi|don't want|can't have|cannot have/.test(
+      t,
+    )
+  )
     f.exclude_allergens = t.match(avoid) || [];
   const rating =
     t.match(/(\d(?:\.\d)?)\s*(?:star|\+|rating)/) ||
@@ -74,7 +85,7 @@ function merge(previous, now) {
   return f;
 }
 const terms =
-  /\b(?:peanut|biryani|paneer|tikka|masala|butter|chicken|dosa|pizza|margherita|pasta|dal|naan|pulao|avocado|chickpea|salad|rice|roll|sandwich|burger|idli|cake|coffee|tea|samosa|momos|noodles|fries|egg|tofu|sushi|fish|prawn|curry|chutney|gulab jamun|ice cream|chinese|italian|north indian|south indian|healthy|dessert|asian|thai|street food|american|family|mini|large|farmhouse|chilli|garlic|hakka|meghana|pav bhaji|vada pav|bhel puri|kaju katli|fruit bowl|pad thai|kung pao|mango|chocolate|plain|dum|fried|tadka)\b/g;
+  /\b(?:peanut|mutton|beef|pork|lamb|chikki|biryani|paneer|tikka|masala|butter|chicken|dosa|pizza|margherita|pasta|dal|naan|pulao|avocado|chickpea|salad|rice|roll|sandwich|burger|idli|cake|coffee|tea|samosa|momos|noodles|fries|egg|tofu|sushi|fish|prawn|curry|chutney|gulab jamun|ice cream|chinese|italian|north indian|south indian|healthy|dessert|asian|thai|street food|american|family|mini|large|farmhouse|chilli|garlic|hakka|meghana|pav bhaji|vada pav|bhel puri|kaju katli|fruit bowl|pad thai|kung pao|mango|chocolate|plain|dum|fried|tadka)\b/g;
 function keywords(t) {
   return (
     t
@@ -96,7 +107,10 @@ function compatible(cart, f) {
       (d) =>
         safe(d, f.diet || "nonveg", f.exclude_allergens || []) &&
         (!f.veg || d.veg) &&
-        d.eta <= (f.max_eta ?? Infinity),
+        d.eta <= (f.max_eta ?? Infinity) &&
+        d.spice >= (f.min_spice ?? 0) &&
+        d.spice <= (f.max_spice ?? 5) &&
+        d.rating >= (f.min_rating ?? 0),
     )
   );
 }
@@ -129,6 +143,12 @@ function pList(d, i) {
 export async function chat(message, s, call, emit, p) {
   let t = message
     .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(
+      /\b(?:i )?(?:can'?t|cannot|can not|do not|don'?t|never) (?:have|consume|eat|tolerate)\s+/g,
+      "without ",
+    )
+    .replace(/\b(?:at most|no more than|not more than)\b/g, "within")
     .replace(/([0-9]),(?=[0-9]{3})/g, "$1")
     .replace(/\b(?:teekh|tikh)[aei]\b/g, "spicy")
     .replace(/\bkam spicy\b/g, "mild")
@@ -247,6 +267,8 @@ export async function chat(message, s, call, emit, p) {
     cart.items.length || s.waiting ? s.filters : {},
     constraints(t),
   );
+  // A rejected edit must not silently restore a previous, looser checkout limit.
+  s.filters = f;
   const cap = Math.min(p.budget, f.max_price ?? Infinity);
   const wait = (answer) => {
     s.filters = f;
@@ -667,7 +689,7 @@ export async function chat(message, s, call, emit, p) {
     );
     if (!choices.length)
       return wait(
-        "I couldn’t find a matching dish within your dietary or budget limits. Want to try another flavor?",
+        "I couldn’t find a matching dish within your dietary or budget limits. What other flavor should I try within the same limits?",
       );
     s.options = choices;
     emit({ options: choices });
@@ -694,9 +716,27 @@ export async function chat(message, s, call, emit, p) {
   const food = restaurantName
     ? phrase.replace("from " + restaurantName, "")
     : phrase;
-  const parts = food
-    .split(/\s+(?:and|plus|aur)\s+/)
-    .filter((part) => keywords(part).length);
+  if (
+    /\b(?:thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|dozen)\b/.test(
+      food,
+    )
+  )
+    return wait("Could you give the quantity and any price limit in digits?");
+  const clauses = food.split(/\s+(?:and|plus|aur)\s+/);
+  const parts = clauses.filter((part) => keywords(part).length);
+  if (
+    parts.length &&
+    clauses.some(
+      (part) =>
+        !keywords(part).length &&
+        !/^(?:no |without |avoid |under |within |below |in \d|i am |i'm |make it |mild\b|spicy\b|veg\b|jain\b|gluten.free|dairy.free)/.test(
+          part,
+        ),
+    )
+  )
+    return wait(
+      "I couldn’t identify every item. Which dishes should I include together?",
+    );
   const requests = (parts.length > 1 && !swap ? parts : [food]).map((part) => ({
     words: keywords(part),
     quantity: old?.quantity ?? quantity(part) ?? 1,
@@ -791,6 +831,22 @@ export async function chat(message, s, call, emit, p) {
     requests[0],
     cartRestaurant || (!restaurantName && s.selectedRestaurant) || undefined,
   );
+  if (
+    !choices.length &&
+    !restaurantName &&
+    !swap &&
+    requests.length === 1 &&
+    words.length
+  ) {
+    const count = requests[0].quantity;
+    if (count > 1)
+      return wait(
+        `I couldn’t find ${count} servings of ${words.join(" ")} within ₹${remaining}. Which other dish or quantity should I check?`,
+      );
+    return wait(
+      `I couldn’t find ${words.join(" ")} in ${p.city} within your limits. Which other dish should I check?`,
+    );
+  }
   if (!choices.length)
     return wait(
       restaurantName

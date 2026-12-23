@@ -560,7 +560,7 @@ select,
     height: 134px;
     border-radius: 15px;
   }
-  .cards svg {
+  .cards button > svg {
     display: none;
   }
   .cards .art {
@@ -744,4 +744,31 @@ select,
   max-height: 420px;
   overflow-y: auto;
   padding-right: 3px;
+}
+
+@media (max-width: 355px) {
+  header {
+    padding-inline: 6px;
+    gap: 1px;
+  }
+  header .brand {
+    font-size: 17px;
+  }
+  header .brand svg {
+    display: none;
+  }
+  #locationBtn {
+    min-width: 0;
+    padding-inline: 4px;
+  }
+  #city {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #account,
+  #cartBtn,
+  #history {
+    flex-shrink: 0;
+  }
 }

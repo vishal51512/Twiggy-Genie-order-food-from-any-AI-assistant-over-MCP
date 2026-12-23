@@ -370,6 +370,7 @@ function settings() {
     '<h2>Your preferences</h2><form id="settings">' +
       select("City", "city", config.cities) +
       field("Address", "address", profile.address) +
+      "<small>For a precise location, use Area @ latitude,longitude. Other addresses use a city-centre ETA.</small>" +
       select("Diet", "diet", ["veg", "nonveg", "jain", "eggetarian"]) +
       field(
         "Allergens, comma separated",
@@ -657,7 +658,8 @@ async function join(key) {
             esc(d.dish_id) +
             '">Add</button></div>',
         )
-        .join("") || "<p>No matching dishes.</p>"),
+        .join("") ||
+        "<p>No dishes fit both profiles and the remaining group budget.</p>"),
   );
   $("setPrefs").onclick = () => settings();
   document.querySelectorAll("[data-group]").forEach(

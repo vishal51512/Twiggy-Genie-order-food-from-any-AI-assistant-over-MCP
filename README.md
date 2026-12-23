@@ -10,7 +10,7 @@ The Vercel demo persists sessions and orders in Supabase. Vercel is the canonica
 
 A food-ordering simulator with an authenticated Streamable HTTP MCP server, a web chat client and a PostgreSQL-backed commerce service. No payments, live delivery or model key required.
 
-**Data status** · The organizer's v1 ZIP was supplied. The importer accepts all 120 restaurants and 3,000 dishes with original IDs; the official intent runner evaluates all 40 sample requests. Original files stay out of the public repository. The default without an external catalogue is synthetic; see [Data setup](docs/DATA.md) for file or private PostgreSQL mode and measured results. Never rely on these fixtures for real dietary advice. Local organizer evaluation: **35/40 strict successes (87.5%), 0/40 observed violations, 2.60 mean tool calls, 35 ms mean local latency, $0 model cost (rules-only).** Five literal expectations fail safely; see the linked evaluation notes. No hidden-test or Groq-based score is claimed.
+**Data status** · The organizer's v1 ZIP was supplied. The importer accepts all 120 restaurants and 3,000 dishes with original IDs; the official intent runner evaluates all 40 sample requests. Original files stay out of the public repository. The default without an external catalogue is synthetic; see [Data setup](docs/DATA.md) for file or private PostgreSQL mode and measured results. Never rely on these fixtures for real dietary advice. Local organizer evaluation: **35/40 strict successes (87.5%), 0/40 observed violations, 2.60 mean tool calls, 16 ms mean local latency, $0 model cost (rules-only).** Five literal expectations fail safely; see the linked evaluation notes. No hidden-test or Groq-based score is claimed.
 
 ## Run locally
 
@@ -23,7 +23,7 @@ npm start
 
 Open [Genie](http://localhost:3000). New visitors land on the separate login page, with links to sign up or explicitly continue as a guest. On the first account sign-in, Twiggy asks for city, diet, allergens and budget on a dedicated preferences page. Returning users and demo guests go straight to chat. After login, the browser uses an HttpOnly session cookie; logging out revokes it. Editing the profile clears the cart and any pending confirmation.
 
-1. Try “Order paneer tikka” and then “Swap the paneer for something less spicy”.
+1. In Bengaluru try “Order a dosa”, then “make it two”. If the total exceeds your budget the cart stays unchanged. Ask for a fresh preview.
 2. Check the preview and say “yes”. Watch status updates in chat or open Orders.
 3. Try “my usual” with an empty cart to repeat the latest uncancelled order.
 4. Try “Show me something under ₹250” and then “the second one”. Asking to browse leaves the cart unchanged. Meal suggestions change with the time in India.
@@ -63,17 +63,19 @@ In MCP Inspector select **Streamable HTTP**, URL `https://twiggy-genie-pink.verc
 | Tool               | Example arguments                                         |
 | ------------------ | --------------------------------------------------------- |
 | search_restaurants | `{"veg":true,"max_price":299,"max_eta":30,"min_spice":3}` |
-| get_menu           | `{"restaurant_id":"r1"}`                                  |
-| add_to_cart        | `{"dish_id":"r1d1","quantity":1}`                         |
+| get_menu           | `{"restaurant_id":"R001"}`                                  |
+| add_to_cart        | `{"dish_id":"D0001","quantity":1}`                         |
 | view_cart          | `{}`                                                      |
 | preview_order      | `{}`                                                      |
 | place_order        | `{"confirmation_id":"<from preview_order>"}`              |
 | track_order        | `{"order_id":"<from place_order>"}`                       |
 | cancel_order       | `{"order_id":"<from place_order>"}`                       |
 
+The example IDs R001 and D0001 are from the organizer catalogue in Bengaluru. For other cities or the synthetic demo, use IDs returned by search and menu. Guests can set the address to `Home @ 12.9716,77.5946` or a bare latitude and longitude. Restaurants with coordinates use that pin for ETA. Free-text addresses use the selected city centre. No address is sent to a geocoder.
+
 Show the preview to the buyer and wait for explicit consent before calling place_order. Above ₹2,000, the first call requests another approval. Ask again, then repeat with the same id and `second_confirmation: true`. If a confirmation expires or the cart changes, preview again.
 
-Search returns up to five matching dishes per open restaurant. Use get_menu for the complete safe selection. Optional filters include query, cuisine, diet, exclude_allergens, min_rating and max_spice. Prices are rupees, ETA is in minutes and spice is 0–5. Cart updates support `mode: "set"`, quantity zero for removal and `replace_id` for atomic swaps. Use `additional` for atomic additions such as `{"dish_id":"r5d1","additional":[{"dish_id":"r5d5","quantity":1}]}`. One restaurant per cart.
+Search returns up to five matching dishes per open restaurant. Use get_menu for the complete safe selection. Optional filters include query, cuisine, diet, exclude_allergens, min_rating and max_spice. Prices are rupees, ETA is in minutes and spice is 0–5. Cart updates support `mode: "set"`, quantity zero for removal and `replace_id` for atomic swaps. Use `additional` for atomic additions such as `{"dish_id":"D0001","additional":[{"dish_id":"D0005","quantity":1}]}`. One restaurant per cart.
 
 ## Groq chat (optional for local testing)
 
@@ -100,20 +102,31 @@ npm test
 npm run eval
 # With npm start running, check all eight MCP tools against local fixtures
 npm run verify
-# Repeat against the public simulator with fresh guest accounts
+# Only for an authorized simulator. Creates test users and a cancelled simulated order.
 npm run verify -- https://twiggy-genie-pink.vercel.app
-# With npm start running and Chromium installed
+# With Chromium installed, using an isolated local server
 CHROMIUM=/usr/bin/chromium npm run smoke
 ```
 
+Use the supplied v1 ZIP for the organizer score and separate multi-turn checks. The official runner exits 1 if any literal expectation fails. The two follow-up scripts use disposable local accounts and leave the official score unchanged.
+
+```sh
+TWIGGY_DATA=./private-data node official-eval.js ./private-data/intents.json
+TWIGGY_DATA=./private-data node scripts/check-chat.js
+TWIGGY_DATA=./private-data node scripts/check-checkout.js
+TWIGGY_DATA=./private-data node official-safety.js
+```
+
+The targeted chat suite passed 24/24 checks on the v1 catalogue. In a separate follow-up run, all 15 previews produced matching receipts after consent. For the other 25 requests, a follow-up “yes” could not place an order. These local checks are separate from the official score.
+
 The automated tests cover real client negotiation and schemas, auth, isolation, diet, allergies, closed restaurants, stale and replayed confirmations, price limits, double approval, cancellation and the simulator. The Chromium smoke test captures two viewport sizes and checks mobile checkout, live status and a second browser adding to a group cart.
 
-| Docker build, synthetic suite             | Result |
+| Local rules-only synthetic suite             | Result |
 | ----------------------------------------- | -----: |
 | Tasks passed                              |  40/40 |
 | Tasks with detected constraint violations |      0 |
 | Mean MCP calls per task                   |  3.425 |
-| Mean latency per task                     |  16 ms |
+| Mean latency per task                     |  21 ms |
 | Model API cost                            |     $0 |
 
 The Docker build runs the tests and synthetic evaluations in an isolated stage. A failed case stops the build. The harness starts an isolated in-memory service, creates one account per case and sends all turns through HTTP chat and its in-process MCP client. Timing excludes setup, account creation, final verification and the cosmetic streaming delay. It includes all turns in a task. Cost excludes compute and hosting. The checks cover the assertions encoded for each case, not every possible natural-language interpretation.

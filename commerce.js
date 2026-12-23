@@ -4,7 +4,12 @@ import { db, transaction } from "./db.js";
 export { db } from "./db.js";
 import { randomBytes, createHash } from "node:crypto";
 import { z } from "zod";
-import { restaurants, cities } from "./catalogue.js";
+import {
+  restaurants,
+  cities,
+  deliveryPin,
+  forDestination,
+} from "./catalogue.js";
 export const secret = () => randomBytes(32).toString("hex"),
   digest = (s) => createHash("sha256").update(s).digest("hex");
 export function check(ok, msg) {
@@ -27,7 +32,16 @@ export const profile = z.object({
       ),
     )
     .refine(Boolean, "Unsupported city"),
-  address: str.default("City centre"),
+  address: str
+    .refine((value) => {
+      try {
+        const pin = deliveryPin(value);
+        return !!pin || !value.includes("@");
+      } catch {
+        return false;
+      }
+    }, "Use a valid latitude, longitude pair after @")
+    .default("City centre"),
   diet,
   allergens: z.array(str).max(30).default([]),
   budget: num.positive().default(500),
@@ -184,7 +198,11 @@ async function run(user, name, a) {
   const p = JSON.parse(row.profile),
     lines = JSON.parse(row.cart),
     preview = JSON.parse(row.preview);
-  const local = restaurants.filter((r) => r.city === p.city);
+  const pin = deliveryPin(p.address);
+  const local = restaurants
+    .filter((r) => r.city === p.city)
+    .map((r) => forDestination(r, pin));
+
   const menu = (r) => ({
     ...r,
     dishes: r.dishes.filter(
@@ -289,6 +307,9 @@ async function run(user, name, a) {
     })),
     r = local.find((r) => r.restaurant_id === items[0]?.restaurant_id);
   if (items.length) check(r?.open, "Restaurant unavailable");
+  if (pin && r)
+    for (const item of items)
+      item.eta = item.prep_minutes + Math.ceil(r.distance_km * 3);
   for (const d of items) {
     check(
       d.restaurant_id === r.restaurant_id,
@@ -411,11 +432,16 @@ export async function group(user, action, args) {
         .prepare("SELECT profile FROM twiggy_private.users WHERE id=?")
         .get(user);
       const guest = JSON.parse(guestRow.profile);
+      const owner = await db
+        .prepare("SELECT profile FROM twiggy_private.users WHERE id=?")
+        .get(invite.owner);
+      const basket = await run(invite.owner, "view_cart", {});
+      const remaining = JSON.parse(owner.profile).budget - basket.total;
       const menu = await run(invite.owner, "get_menu", {
         restaurant_id: invite.restaurant,
         diet: guest.diet,
         exclude_allergens: guest.allergens,
-        max_price: guest.budget,
+        max_price: Math.min(guest.budget, remaining),
       });
       check(menu.open, "Restaurant closed");
       if (action === "menu") result = restaurant.parse(menu);

@@ -235,3 +235,44 @@ test("Groq restaurant ranking cannot invent or duplicate catalogue IDs", async (
     ["r2", "r0", "r1"],
   );
 });
+
+test("delivery pin changes ETA without changing shared menus", async () => {
+  const { normalizeCatalogue, deliveryPin, forDestination } =
+    await import("./catalogue.js");
+  const [restaurant] = normalizeCatalogue(
+    [
+      {
+        id: "R",
+        city: "Bengaluru",
+        lat: 13,
+        lng: 77.6,
+        name: "Cafe",
+        cuisine: "Indian",
+        rating: 4,
+        is_open: true,
+      },
+    ],
+    [
+      {
+        id: "D",
+        restaurant_id: "R",
+        name: "Dosa",
+        veg_type: "veg",
+        price: 120,
+        spice_level: 1,
+        prep_minutes: 10,
+        allergens: [],
+      },
+    ],
+  );
+  const original = restaurant.dishes[0].eta;
+  assert.equal(
+    forDestination(restaurant, deliveryPin("Home @ 13,77.6")).dishes[0].eta,
+    10,
+  );
+  assert.ok(
+    forDestination(restaurant, deliveryPin("12.8,77.6")).dishes[0].eta > 30,
+  );
+  assert.throws(() => deliveryPin("91,77"));
+  assert.equal(restaurant.dishes[0].eta, original);
+});

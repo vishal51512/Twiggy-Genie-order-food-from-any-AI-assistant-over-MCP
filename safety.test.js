@@ -576,3 +576,34 @@ test("restaurant ordinal opens menu without ordering, unknown IDs cannot add", a
   assert.ok(!result.some((e) => e.preview || e.order));
   assert.equal((await h.post("tools/view_cart", {}, token)).total, 0);
 });
+
+test("chat restrictions, incomplete requests and declined limits block unsafe previews", async (t) => {
+  const h = await harness(3188);
+  t.after(h.stop);
+  for (const turns of [
+    ["order peanut salad, I can’t have peanuts"],
+    ["I cannot have dairy", "order butter chicken"],
+    ["order paneer tikka, lactose intolerant"],
+    ["order chicken biryani, I do not eat meat"],
+    ["order dosa and lemonade"],
+    ["order mutton biryani"],
+  ]) {
+    const token = await h.token({ diet: "nonveg" });
+    for (const message of turns) {
+      const events = await h.post("chat", { message }, token);
+      assert(
+        !events.some(
+          (e) => e.error || e.preview || e.order || e.tool === "add_to_cart",
+        ),
+        message,
+      );
+    }
+  }
+  const token = await h.token({ budget: 5000 });
+  const ask = (message) => h.post("chat", { message }, token);
+  const first = (await ask("ten dosas")).find((e) => e.preview).preview;
+  assert.equal(first.items[0].quantity, 10);
+  await ask("make it two under ₹10");
+  assert(!(await ask("preview")).some((e) => e.preview));
+  assert(!(await ask("yes")).some((e) => e.order));
+});

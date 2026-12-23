@@ -47,7 +47,29 @@ function list(value) {
           .filter(Boolean);
   return z.array(title).parse(value);
 }
-function distance(row) {
+// Optional delivery pin, either a coordinate pair or appended to a label.
+export function deliveryPin(address) {
+  const match = address?.match(
+    /(?:^|@)\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/,
+  );
+  if (!match) return null;
+  const lat = Number(match[1]),
+    lng = Number(match[2]);
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180)
+    throw Error("Invalid delivery coordinates");
+  return [lat, lng];
+}
+export function forDestination(r, pin) {
+  if (!pin || !r.coordinates) return r;
+  const distance_km = distance({ city: r.city, ...r.coordinates }, pin);
+  const minutes = Math.ceil(distance_km * 3);
+  return {
+    ...r,
+    distance_km,
+    dishes: r.dishes.map((d) => ({ ...d, eta: d.prep_minutes + minutes })),
+  };
+}
+function distance(row, pin) {
   if (row.distance_km != null && row.distance_km !== "")
     return number.parse(row.distance_km);
   const a = row.location ?? row;
@@ -61,7 +83,7 @@ function distance(row) {
     chennai: [13.0827, 80.2707],
     kolkata: [22.5726, 88.3639],
   };
-  const center = centers[row.city.toLowerCase()];
+  const center = pin ?? centers[row.city.toLowerCase()];
   if (!Array.isArray(center))
     throw Error("Provide distance_km for " + row.city);
   const [lat, lng] = center,
@@ -104,7 +126,11 @@ export function normalizeCatalogue(rows, menu) {
     const id = identifier.parse(row.restaurant_id ?? row.id);
     if (all.has(id)) throw Error("Duplicate restaurant " + id);
     const cuisine = row.cuisine ?? row.cuisines;
+    const point = row.location ?? row;
+    const lat = point.lat ?? point.latitude,
+      lng = point.lng ?? point.lon ?? point.longitude;
     all.set(id, {
+      ...(lat != null && lng != null ? { coordinates: { lat, lng } } : {}),
       restaurant_id: id,
       name: title.parse(row.name),
       city: title.parse(row.city),
