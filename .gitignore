@@ -13,3 +13,7 @@ twiggy-pgdata/
 imported-pgdata/
 /public/three.module.min.js
 /public/three.core.min.js
+
+# Hosted probe reports contain synthetic prompts/response traces; keep private.
+hosted-report*.json
+__pycache__/

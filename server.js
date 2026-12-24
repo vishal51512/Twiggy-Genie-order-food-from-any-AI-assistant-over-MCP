@@ -509,6 +509,7 @@ app.post(
       outputTokens = 0,
       modelCalls = 0,
       modelFailures = 0,
+      modelUnknownUsage = 0,
       failed = false;
     const message = z.string().trim().min(1).max(500).parse(req.body.message),
       id = req.user.id;
@@ -524,8 +525,9 @@ app.post(
       if (data.tool) toolCalls++;
       if (data.usage) {
         modelCalls++;
+        if (data.modelOutcome !== "schema_valid") modelFailures++;
         if (data.usage.input == null || data.usage.output == null)
-          modelFailures++;
+          modelUnknownUsage++;
         else {
           inputTokens += data.usage.input;
           outputTokens += data.usage.output;
@@ -585,6 +587,7 @@ app.post(
             toolCalls,
             modelCalls,
             modelFailures,
+            modelUnknownUsage,
             inputTokens,
             outputTokens,
             failed,

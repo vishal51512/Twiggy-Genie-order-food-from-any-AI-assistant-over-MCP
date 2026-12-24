@@ -509,7 +509,7 @@ export async function chat(
         p.city +
         " within your budget or dietary limits. Your ₹" +
         cart.total +
-        " cart is unchanged. Try a different craving or delivery time."
+        " cart is unchanged. Try a different craving or a longer delivery time. I will keep your dietary and declared-allergen restrictions."
       );
     }
     emit({ options: choices });
@@ -524,6 +524,11 @@ export async function chat(
       p.city +
       ":\n" +
       choices.map(pList).join("\n") +
+      "\nFiltered by your diet and declared allergens, up to ₹" +
+      itemCap +
+      " per dish" +
+      (f.max_eta != null ? " and " + f.max_eta + " min" : "") +
+      ". Allergen tags are catalogue data, not a kitchen safety guarantee." +
       "\nYour current cart is unchanged (₹" +
       remaining +
       " of your saved budget left)." +

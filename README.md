@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-[Open the live demo](https://twiggy-genie-pink.vercel.app) · [Architecture](ARCHITECTURE.md) · [Data import](docs/DATA.md)
+[Open the live demo](https://twiggy-genie-pink.vercel.app) · [Architecture](ARCHITECTURE.md) · [Data import](docs/DATA.md) · [Judge demo and verification](docs/JUDGE.md)
 
 **Remote MCP endpoint** `https://twiggy-genie-pink.vercel.app/mcp` · Streamable HTTP with bearer authentication.
 
@@ -79,7 +79,7 @@ Search returns up to five matching dishes per open restaurant. Use get_menu for 
 
 ## Groq chat (optional for local testing)
 
-Set `GROQ_API_KEY` in the web service's Environment settings. `GROQ_MODEL` is optional and defaults to the tool-capable `openai/gpt-oss-20b`. Without a key, Genie runs its deterministic parser. Groq handles requests the parser does not recognize and can only propose a food lookup or clarification. Checkout and dietary checks stay in the app. The current unrecognized chat text goes to Groq, but saved profile details, menu descriptions, cart and confirmation IDs are not sent. Use fictitious data and avoid sharing private details in chat. Requests are bounded by a timeout and per-process limits; on provider errors, Genie falls back to clarification. The README's original score is rules-only; provider tests use a mock.
+Set `GROQ_API_KEY` in the web service's Environment settings. `GROQ_MODEL` is optional and defaults to the tool-capable `openai/gpt-oss-20b`. Without a key, Genie runs its deterministic parser. Groq handles requests the parser does not recognize and can only propose a food lookup or clarification. Checkout and dietary checks stay in the app. The current unrecognized chat text goes to Groq, but saved profile details, menu descriptions, cart and confirmation IDs are not sent. Use fictitious data and avoid sharing private details in chat. Requests are bounded by a timeout and per-process limits; on provider errors, Genie falls back to clarification. The README's original score is rules-only; provider unit tests use a mock. The [independent hosted check](docs/JUDGE.md#verify-the-ai-separately) records provider usage and fallback outcomes separately.
 
 For an intentional Groq evaluation, set `TWIGGY_EVAL_USE_MODEL=1` and supply `INPUT_USD_PER_MILLION` and `OUTPUT_USD_PER_MILLION`. Missing token counts or rates for reported model calls produce a null cost. Never commit a provider key.
 

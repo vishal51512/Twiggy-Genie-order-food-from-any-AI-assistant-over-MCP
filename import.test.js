@@ -94,6 +94,21 @@ test("Groq planner uses the fixed Groq endpoint, bounded output and validated lo
       ["find_food"],
     );
     assert.equal(body.messages.length, 2);
+    if (unavailable === "unauthorized")
+      return new Response(null, { status: 401 });
+    if (unavailable === "invalid")
+      return Response.json({
+        choices: [
+          {
+            message: {
+              tool_calls: [
+                { function: { name: "place_order", arguments: "{}" } },
+              ],
+            },
+          },
+        ],
+        usage: { prompt_tokens: 40, completion_tokens: 10 },
+      });
     if (unavailable) return new Response(null, { status: 429 });
     return Response.json({
       choices: [
@@ -121,12 +136,38 @@ test("Groq planner uses the fixed Groq endpoint, bounded output and validated lo
     await plan("something light and crispy", (x) => events.push(x)),
     { query: "dosa", intent: "browse" },
   );
-  assert.deepEqual(events, [{ usage: { input: 45, output: 12 } }]);
+  assert.deepEqual(events, [
+    { usage: { input: 45, output: 12 }, modelOutcome: "schema_valid" },
+  ]);
   unavailable = true;
   assert.equal(
     await plan("something light and crispy", (x) => events.push(x)),
     null,
   );
+  assert.deepEqual(events[1], {
+    usage: { input: null, output: null },
+    modelOutcome: "http_error",
+    modelHttpStatus: 429,
+  });
+  unavailable = "unauthorized";
+  assert.equal(
+    await plan("something light and crispy", (x) => events.push(x)),
+    null,
+  );
+  assert.deepEqual(events[2], {
+    usage: { input: null, output: null },
+    modelOutcome: "http_error",
+    modelHttpStatus: 401,
+  });
+  unavailable = "invalid";
+  assert.equal(
+    await plan("something light and crispy", (x) => events.push(x)),
+    null,
+  );
+  assert.deepEqual(events[3], {
+    usage: { input: 40, output: 10 },
+    modelOutcome: "invalid_output",
+  });
 });
 
 test("Groq classifies cravings with labels, not a cart or checkout tool", async (t) => {

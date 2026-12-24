@@ -170,36 +170,53 @@ async function askModel(
         }),
       },
     );
+    // Report only bounded, non-sensitive categories; never log provider bodies,
+    // credentials or user text. Count returned token usage even on invalid output.
     if (!response.ok) {
-      if (rankViaJson)
-        console.warn("Restaurant ranking provider status:", response.status);
-      throw Error("Model unavailable");
+      console.warn("Genie model provider status:", response.status);
+      emit({
+        usage: { input: null, output: null },
+        modelOutcome: "http_error",
+        modelHttpStatus: response.status,
+      });
+      return null;
     }
     const { choices, usage } = await response.json();
-    emit({
-      usage: {
-        input: usage?.prompt_tokens ?? null,
-        output: usage?.completion_tokens ?? null,
-      },
-    });
+    const tokens = {
+      input:
+        Number.isSafeInteger(usage?.prompt_tokens) && usage.prompt_tokens >= 0
+          ? usage.prompt_tokens
+          : null,
+      output:
+        Number.isSafeInteger(usage?.completion_tokens) &&
+        usage.completion_tokens >= 0
+          ? usage.completion_tokens
+          : null,
+    };
     const fn = choices?.[0]?.message?.tool_calls?.[0]?.function;
-    if (!rankViaJson && fn?.name !== tool.name) return null;
+    let result;
     try {
+      if (!rankViaJson && fn?.name !== tool.name)
+        throw Error("Unexpected model tool");
       const parsed = JSON.parse(
         rankViaJson ? choices?.[0]?.message?.content : fn.arguments,
       );
-      if (rankViaJson && oss)
-        return schema.parse({
-          restaurant_ids: [parsed.first, parsed.second, parsed.third],
-        });
-      return schema.parse(parsed);
+      result = schema.parse(
+        rankViaJson && oss
+          ? { restaurant_ids: [parsed.first, parsed.second, parsed.third] }
+          : parsed,
+      );
     } catch {
+      emit({ usage: tokens, modelOutcome: "invalid_output" });
       return null;
     }
+    emit({ usage: tokens, modelOutcome: "schema_valid" });
+    return result;
   } catch (error) {
-    if (name === "rank_restaurants" && error.name === "TimeoutError")
-      console.warn("Restaurant ranking timed out");
-    emit({ usage: { input: null, output: null } });
+    const outcome =
+      error.name === "TimeoutError" ? "timeout" : "transport_or_response_error";
+    console.warn("Genie model fallback:", outcome);
+    emit({ usage: { input: null, output: null }, modelOutcome: outcome });
     return null;
   } finally {
     modelInflight--;
