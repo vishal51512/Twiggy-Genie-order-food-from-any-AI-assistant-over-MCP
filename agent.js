@@ -1,4 +1,10 @@
-import { safe } from "./allergens.js";
+import { safe, supportedAllergen } from "./allergens.js";
+import {
+  parsePreferences,
+  stripExcludedPhrases,
+  matchesDislike,
+  CROSS_CONTACT,
+} from "./preferences.js";
 import { plan, planCraving, planRestaurants } from "./planner.js";
 import {
   inferCraving,
@@ -88,7 +94,7 @@ const terms =
   /\b(?:peanut|mutton|beef|pork|lamb|chikki|biryani|paneer|tikka|masala|butter|chicken|dosa|pizza|margherita|pasta|dal|naan|pulao|avocado|chickpea|salad|rice|roll|sandwich|burger|idli|cake|coffee|tea|samosa|momos|noodles|fries|egg|tofu|sushi|fish|prawn|curry|chutney|gulab jamun|ice cream|chinese|italian|north indian|south indian|healthy|dessert|asian|thai|street food|american|family|mini|large|farmhouse|chilli|garlic|hakka|meghana|pav bhaji|vada pav|bhel puri|kaju katli|fruit bowl|pad thai|kung pao|mango|chocolate|plain|dum|fried|tadka)\b/g;
 function keywords(t) {
   return (
-    t
+    stripExcludedPhrases(t)
       .replace(
         /(?:no|without|avoid|allergic to) (egg|fish|chicken|prawn|peanut)s?|(?:egg|peanut)[ -]free/g,
         "",
@@ -230,6 +236,7 @@ export async function chat(
   }
   if (/^(reset chat|new chat)$/.test(t)) {
     s.selectedRestaurant = null;
+    s.picky = null;
     s.filters = await persistPolicy({}, "reset-if-empty");
     s.waiting = false;
     return "What are you craving?";
@@ -273,21 +280,99 @@ export async function chat(
   ) {
     t = editRequest + " " + t;
   }
-  if (
-    /\b(?:sugar[ -]?free|no (?:added )?sugar|diabetic[ -]?friendly)\b/.test(t)
-  )
-    return "The menu doesn’t list verified sugar or nutrition information. I can’t confirm that requirement. Nothing was added.";
-  if (/vegan|keto|halal|kosher/.test(t))
-    return "I can’t verify that dietary requirement from this menu. Nothing was added.";
-  let cart = await call("view_cart");
+  const picky = parsePreferences(t);
+  const dislikes = [
+    ...new Set([...(s.picky?.dislikes || []), ...picky.dislikes]),
+  ];
+  s.picky = { dislikes };
+  t = picky.cleaned;
   const requested = constraints(t);
+  if (picky.dislikes.length && !t.replace(/[\s,.!?]/g, ""))
+    return (
+      "I’ll avoid dish names mentioning " +
+      dislikes.join(", ") +
+      " in this chat. The catalogue has no full ingredient list, so I cannot verify their absence. What would you like to eat?"
+    );
+  const unknown = picky.strict.filter(
+    (x) => !supportedAllergen(x) && !["meat", "chicken"].includes(x),
+  );
+  const unsupportedDiet = t.match(/\b(?:vegan|keto|halal|kosher)\b/)?.[0];
+  const sugarRequired =
+    /\b(?:sugar[ -]?free|no (?:added )?sugar|diabetic[ -]?friendly)\b/.test(t);
+  const unverified = [
+    ...unknown,
+    ...(picky.guarantee ? [CROSS_CONTACT] : []),
+    ...(unsupportedDiet ? [unsupportedDiet + " verification required"] : []),
+    ...(sugarRequired ? ["sugar-free verification required"] : []),
+  ];
+  const strictAllergens = picky.strict.filter(supportedAllergen);
+  if (strictAllergens.length || unverified.length)
+    requested.exclude_allergens = [
+      ...new Set([
+        ...(requested.exclude_allergens || []),
+        ...strictAllergens,
+        ...unverified,
+      ]),
+    ];
+  const personalUpdate = Object.fromEntries(
+    ["diet", "veg", "exclude_allergens"]
+      .filter((k) => requested[k] !== undefined)
+      .map((k) => [k, requested[k]]),
+  );
+  if (Object.keys(personalUpdate).length)
+    p.orderPolicy = await persistPolicy(personalUpdate, "personal");
+  if (sugarRequired)
+    return "The menu doesn’t list verified sugar or nutrition information. I can’t confirm that requirement. Nothing was added. Edit preferences to change this strict restriction.";
+  if (unsupportedDiet)
+    return "I can’t verify that dietary requirement from this menu. Nothing was added. Edit preferences to change this strict restriction.";
+  if (picky.guarantee)
+    return "I’ve recorded your declared allergy, but the catalogue cannot verify kitchen cross-contact or guarantee allergy safety. I won't recommend or add food under that strict guarantee. Check with the restaurant directly. Edit preferences to change this restriction.";
+  if (unknown.length)
+    return (
+      "I can’t verify the absence of " +
+      unknown.join(", ") +
+      " because the catalogue has no full ingredient list or customization data." +
+      (picky.oil ? " Oil content is not recorded either." : "") +
+      " I’ve kept that strict restriction and will not add food. Edit preferences if it was only a taste preference."
+    );
+  if (picky.oil || picky.nutrition) {
+    s.discovery = previousDiscovery;
+    return (
+      "The catalogue doesn’t list " +
+      (picky.oil
+        ? "oil content or cooking methods"
+        : "verified nutrition values") +
+      ". I can’t verify that preference. Would you like a different flavor or texture while keeping your existing limits? Nothing was added."
+    );
+  }
+  let cart = await call("view_cart");
+  const blocked = [
+    ...(p.allergens || []),
+    ...(p.orderPolicy?.exclude_allergens || []),
+  ].filter((x) => !supportedAllergen(x));
+  if (blocked.length && !/^(?:clear (?:my )?cart|remove |delete )/.test(t))
+    return (
+      "A strict restriction (" +
+      [...new Set(blocked)].join(", ") +
+      ") cannot be verified from the catalogue. Nothing was added. Edit preferences to change that restriction."
+    );
+  if (
+    requested.max_price === 0 &&
+    !/\b(?:remove|delete|clear|cancel)\b/.test(t)
+  ) {
+    s.discovery = {
+      choices: [],
+      filters: requested,
+      craving: previousDiscovery?.craving || null,
+    };
+    return "No positive-priced meal can fit that budget or your dietary limits. Nothing was added. You can change the budget explicitly if you want.";
+  }
   const personal = Object.fromEntries(
     ["diet", "veg", "exclude_allergens"]
       .filter((k) => requested[k] !== undefined)
       .map((k) => [k, requested[k]]),
   );
   if (Object.keys(personal).length) {
-    p.orderPolicy = await persistPolicy(personal, "personal");
     s.filters = merge(s.filters || {}, p.orderPolicy);
   }
   // A craving is a recommendation, not an instruction to re-price or edit
@@ -374,7 +459,7 @@ export async function chat(
   const alternateRestaurant =
     /\b(?:different|another|other) restaurants?\b/.test(t);
   const referenceSearch =
-    /\b(?:similar|same (?:budget|limits?|delivery|price)|keep (?:my |the )?(?:original|previous|same)|original (?:budget|limits?)|other options|more options|something else)\b/.test(
+    /\b(?:similar|same (?:budget|limits?|delivery|price)|keep (?:my |the )?(?:original|previous|same)|original (?:budget|limits?)|other options|more options|something else|show (?:me )?alternatives|try alternatives)\b/.test(
       t,
     );
   const discoveryRefinement = Boolean(
@@ -458,8 +543,9 @@ export async function chat(
       : tasteHint?.taste === "any"
         ? interpreted?.taste || "any"
         : tasteHint?.taste;
-    const style =
-      tasteHint?.style !== "any"
+    const style = /\b(?:show (?:me )?alternatives|try alternatives)\b/.test(t)
+      ? "any"
+      : tasteHint?.style !== "any"
         ? tasteHint?.style
         : interpreted?.style || "any";
     if (mixed?.labels?.includes("spicy")) delete f.min_spice;
@@ -520,7 +606,13 @@ export async function chat(
           cuisine: r.cuisine,
           quantity: 1,
         })),
-      );
+      )
+      .filter((d) => !matchesDislike(d.name, dislikes));
+    const dislikeNote = dislikes.length
+      ? "\nI’ve hidden dish names mentioning " +
+        dislikes.join(", ") +
+        ". The catalogue lacks full recipes, so I cannot verify that these ingredients are absent."
+      : "";
     const mixedRank = mixed?.labels
       ? rankMixedCravings(rows, mixed.labels, sort_by)
       : null;
@@ -543,6 +635,21 @@ export async function chat(
             .filter((d, i, a) => a.findIndex((x) => x.name === d.name) === i)
             .slice(0, 3)
             .map((d) => ({ ...d, reason: "matching menu option" }));
+    if (style === "crunchy" && flavorRank && !flavorRank.styleMatched) {
+      s.discovery = {
+        choices: [],
+        filters: f,
+        lookup: filter,
+        craving: { taste, style },
+      };
+      return (
+        "I couldn’t find a crunchy option within those limits. Would you like alternatives with a different texture? I’ll keep the same diet, allergies, price and delivery limits." +
+        dislikeNote +
+        " Nothing was added."
+      );
+    }
+    if (style === "crunchy" && flavorRank?.styleMatched)
+      choices = choices.filter((d) => d.match);
     const basket = s.filters || {};
     choices = choices.map((d) => ({
       ...d,
@@ -572,7 +679,8 @@ export async function chat(
         p.city +
         " within your budget or dietary limits. Your ₹" +
         cart.total +
-        " cart is unchanged. Try a different cuisine or explicitly change the price or delivery limit. I will keep your dietary and declared-allergen restrictions."
+        " cart is unchanged. Try a different cuisine or explicitly change the price or delivery limit. I will keep your dietary and declared-allergen restrictions." +
+        dislikeNote
       );
     }
     emit({ options: choices });
@@ -599,6 +707,7 @@ export async function chat(
       choices.some((d) => d.restaurant_id !== cart.items[0].restaurant_id)
         ? " To order from another restaurant, clear your current cart first."
         : "") +
+      dislikeNote +
       "\nWhich would you like to explore?"
     );
   }

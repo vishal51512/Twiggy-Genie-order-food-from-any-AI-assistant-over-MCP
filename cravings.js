@@ -26,8 +26,7 @@ const kind = {
   creamy: /\b(?:creamy|creamier|ice cream|custard)\b/,
   traditional: /\b(?:traditional|indian sweet|mithai|desi)\b/,
   chocolate: /\b(?:chocolate|cocoa|chocolatey)\b/,
-  light:
-    /\b(?:light|lighter|mild|not heavy|not too sweet|less sweet|less sugary)\b/,
+  light: /\b(?:light|lighter|not heavy|not too sweet|less sweet|less sugary)\b/,
   crunchy: /\b(?:crunchy|crispy)\b/,
 };
 // Conjunctions carry multiple requirements. They are never a cart command.
@@ -134,7 +133,19 @@ export function rankMixedCravings(rows, labels, sort) {
 
 export function inferCraving(t, previous, hasNamedDish) {
   if (hasNamedDish) return null;
-  const style = Object.keys(kind).find((key) => kind[key].test(t));
+  // An explicit texture outranks a generic lightness hint.
+  const style = [
+    "crunchy",
+    "creamy",
+    "fruity",
+    "traditional",
+    "chocolate",
+    "light",
+  ].find(
+    (key) =>
+      kind[key].test(t) &&
+      !new RegExp("\\b(?:not|no|without) " + key + "\\b").test(t),
+  );
   let taste =
     sweetHint.test(t) && !/\b(?:not|nothing) sweet\b/.test(t) ? "sweet" : null;
   if (!taste && (broad.test(t) || t === "savory" || t === "savoury"))

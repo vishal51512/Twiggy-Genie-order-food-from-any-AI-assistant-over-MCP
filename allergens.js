@@ -54,8 +54,19 @@ export function conflict(declared, excluded) {
   const blocked = new Set(excluded.flatMap(families));
   return declared.some((x) => families(x).some((k) => blocked.has(k)));
 }
+// Unknown exclusions cannot be verified from the catalogue. Fail closed.
+export function supportedAllergen(value) {
+  const key = String(value)
+    .toLowerCase()
+    .replace(/[\s_-]/g, "");
+  return (
+    ["nuts", "nut", "seafood"].includes(key) ||
+    groups.some((g) => g.includes(key))
+  );
+}
 export function safe(d, diet, allergens) {
   return (
+    allergens.every(supportedAllergen) &&
     (diet === "nonveg" ||
       (d.veg && (diet !== "jain" || d.jain)) ||
       (diet === "eggetarian" && d.egg)) &&

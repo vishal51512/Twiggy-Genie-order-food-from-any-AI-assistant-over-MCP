@@ -75,7 +75,13 @@ function state(p) {
       : "") +
     (p.orderPolicy?.exclude_allergens || [])
       .filter((a) => !p.allergens.includes(a))
-      .map((a) => "<span>Chat: no " + esc(a) + "</span>")
+      .map(
+        (a) =>
+          "<span>" +
+          (/verification required/.test(a) ? "Strict: " : "Chat: no ") +
+          esc(a) +
+          "</span>",
+      )
       .join("");
   icons();
 }
@@ -446,7 +452,7 @@ async function browseRestaurants() {
     $("browse-status").classList.remove("problem");
     $("browse-status").textContent = rows.length
       ? rows.length + " restaurants"
-      : "No restaurants match. Try another search or cuisine.";
+      : "No restaurants match your catalogue filters. If a strict ingredient or allergy requirement cannot be verified, review Preferences; do not relax a genuine restriction.";
     $("browse-list").replaceChildren();
     for (const r of rows) {
       const card = document.createElement("article");
@@ -661,7 +667,7 @@ function settings() {
         profile.allergens.join(", "),
       ) +
       field("Budget in ₹", "budget", profile.budget, "number") +
-      '<p id="error" role="alert"></p><button class="primary">Save and reset cart</button></form>' +
+      '<small>Saving resets chat-only restrictions and clears your cart. Allergen tags cannot verify kitchen cross-contact or unlisted ingredients.</small><p id="error" role="alert"></p><button class="primary">Save and reset cart</button></form>' +
       (profile.email
         ? "<p>" + esc(profile.email) + "</p>"
         : '<p><a href="/login?switch=1">Log in</a> · <a href="/signup?switch=1">Sign up</a></p>') +
