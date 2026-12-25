@@ -982,3 +982,58 @@ select,
     margin-top: 7px;
   }
 }
+
+/* Customer catalogue: searchable without sending a chat prompt. */
+dialog.catalogue-dialog {
+  width: min(680px, 94%);
+  max-height: 86dvh;
+  overflow: auto;
+}
+.catalogue-dialog #closeBtn {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: white;
+}
+.browse-subtitle {
+  color: #4d675c;
+  margin: -8px 0 16px;
+}
+.browse-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.catalogue-results {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+#browse-back {
+  color: #076b49;
+  margin-bottom: 12px;
+  padding: 7px;
+}
+.cart-notice,
+#browse-status {
+  font-size: 14px;
+  line-height: 1.4;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #eef8f1;
+  color: #135437;
+}
+.cart-notice.problem,
+#browse-status.problem {
+  background: #fff1e8;
+  color: #894012;
+}
+@media (max-width: 480px) {
+  .browse-filters {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  dialog.catalogue-dialog {
+    padding: 16px;
+  }
+}

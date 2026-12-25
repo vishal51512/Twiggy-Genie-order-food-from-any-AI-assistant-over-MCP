@@ -182,3 +182,9 @@ opens dishes that fit your diet, allergens and remaining budget. Pick **Add**
 on an item (or ask Genie for a dish at the selected restaurant), then review
 and explicitly confirm the simulated order. Browse and menu selection alone
 never change your cart.
+
+### Customer browsing and checkout
+
+The dedicated **Browse restaurants** catalogue lists available restaurants for the selected city and saved dietary preferences. Search restaurant names, cuisine or dishes, filter by cuisine, and sort by rating, ETA or starting price. Open a menu, compare its actual catalogue variants (price, spice, preparation time, rating and allergen tags), and add items without automatically starting checkout. Menu descriptions and portion sizes that are absent from the organizer dataset are not invented. The Cart's **Review order** button creates the confirmation preview; adding does not authorize an order. An active order cap is still enforced when adding or changing quantities, and errors are shown inline.
+
+Conversational follow-ups such as "something similar from a different restaurant" and "keep my original budget" preserve the previous price and delivery-time constraints and refine the search, rather than treating the follow-up as a purchase. An independent new craving starts a new search. See `customer.test.js` for these regressions and `npm run smoke` for mobile catalogue and checkout checks.

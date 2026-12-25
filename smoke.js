@@ -130,7 +130,49 @@ try {
     .waitFor({ timeout: 5000 });
   await page.getByText(/Your cart changed/).waitFor({ timeout: 5000 });
   assert.equal(await page.locator("[data-ask=yes]").count(), 0);
+  const customer = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+  });
+  customer.on("pageerror", (e) => errors.push(e.message));
+  await customer.emulateMedia({ reducedMotion: "reduce" });
+  await customer.goto(h.base);
+  await customer.getByRole("button", { name: "Try as a guest" }).click();
+  await customer.locator("#tags span").first().waitFor();
+  assert.equal(
+    await customer.evaluate(() => document.documentElement.scrollWidth),
+    390,
+  );
+  await customer.getByRole("button", { name: "Browse restaurants" }).click();
+  await customer.locator("#browse-list article").first().waitFor();
+  await customer.locator("#browse-query").fill("dosa");
+  await customer
+    .locator("#browse-status")
+    .filter({ hasText: /\d+ restaurants/ })
+    .waitFor();
+  await customer.locator("#browse-list button").first().click();
+  await customer.locator("#menu-query").waitFor();
+  await customer.locator("#menu-query").fill("dosa");
+  await customer.locator("#browse-list button").first().waitFor();
+  await customer.locator("#browse-list button").first().click();
+  await customer
+    .locator("#browse-status")
+    .filter({ hasText: /added · cart total/ })
+    .waitFor();
+  await customer.locator("#closeBtn").click();
+  assert.equal(
+    await customer.locator('[data-ask="yes"]').count(),
+    0,
+    "No automatic checkout",
+  );
+  await customer.locator("#cartBtn").click();
+  assert.equal(await customer.locator("#counter").textContent(), "1");
+  await customer.getByRole("button", { name: "Review order" }).click();
+  await customer.locator('[data-ask="yes"]').waitFor();
+  await customer.close();
   assert.deepEqual(errors, []);
+  console.log(
+    "Searchable catalogue, mobile menu, add-only and explicit review verified",
+  );
   console.log(
     "Mobile confirmation, live status, group contribution and preview invalidation verified",
   );

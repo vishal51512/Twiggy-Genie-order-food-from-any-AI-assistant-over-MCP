@@ -43,7 +43,7 @@
     <main>
       <section>
         <nav>
-          <button class="browse" data-ask="Recommend restaurants">
+          <button class="browse" data-browse>
             <i data-lucide="store"></i>Browse restaurants
           </button>
           <button id="reset"><i data-lucide="square-pen"></i>New chat</button
@@ -131,6 +131,7 @@
           </button>
         </div>
         <div id="basket"></div>
+        <p id="cart-notice" role="status" class="cart-notice" hidden></p>
         <div class="budget">
           <div class="row">
             Meal budget <strong id="remaining" aria-live="polite"></strong>
@@ -185,7 +186,7 @@
         </svg>
         <h3>Your cart is empty</h3>
         <p>Choose a dish to get started.</p>
-        <button data-ask="Show menu" class="explore">
+        <button data-browse class="explore">
           Explore menus<i data-lucide="arrow-right"></i>
         </button></div
     ></template>

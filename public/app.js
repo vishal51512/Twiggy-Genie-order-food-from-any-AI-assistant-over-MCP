@@ -37,9 +37,10 @@ async function api(path, data, method = data ? "POST" : "GET", signal) {
   }
   return ["chat", "events"].includes(path) ? r : await r.json();
 }
-function dialog(html) {
+function dialog(html, mode = "") {
+  $("modal").classList.toggle("catalogue-dialog", mode === "catalogue");
   $("body").innerHTML = html;
-  $("modal").showModal();
+  if (!$("modal").open) $("modal").showModal();
   icons();
 }
 function bubble(text, cls = "bubble") {
@@ -112,13 +113,22 @@ function receipt(c, edit = false) {
     "</b></div>"
   );
 }
+function cartNotice(message = "", problem = false) {
+  const el = $("cart-notice");
+  el.textContent = message;
+  el.hidden = !message;
+  el.classList.toggle("problem", problem);
+}
+const disableConfirmation = () =>
+  $("messages")
+    .querySelectorAll('[data-ask="yes"]')
+    .forEach((b) => b.remove());
 async function refresh() {
   const c = await api("tools/view_cart", {});
-  const signature = JSON.stringify(c.items);
-  if (currentCart && currentCart !== signature && !busy) {
-    $("messages")
-      .querySelectorAll("button")
-      .forEach((b) => b.remove());
+  const signature = JSON.stringify(c);
+  const changed = currentCart !== signature;
+  if (currentCart && changed && !busy) {
+    disableConfirmation();
     if (c.items.length)
       bubble(
         "Your cart changed. Review the updated order before confirming.",
@@ -138,10 +148,12 @@ async function refresh() {
   const left = activeBudget - c.total;
   $("remaining").textContent =
     "₹" + Math.abs(left) + (left < 0 ? " over" : " left");
+  // Do not replace live controls on every event poll if nothing changed.
+  if (!changed && $("basket").children.length) return;
   $("basket").innerHTML = !c.items.length
     ? $("empty").innerHTML
     : receipt(c, true) +
-      '<button class="primary" data-ask="preview">Review order</button><button id="share"><i data-lucide="users"></i>Start group order</button>';
+      '<button class="primary" data-ask="preview">Review order</button><button id="share"><i data-lucide="users"></i>Start group order</button><button class="clear-cart" data-ask="clear cart">Clear cart</button>';
   if ($("share")) $("share").onclick = share;
   icons();
   $("basket")
@@ -150,6 +162,8 @@ async function refresh() {
       (b) =>
         (b.onclick = async () => {
           if (busy) return;
+          busy = true;
+          cartNotice("");
           try {
             await api("tools/add_to_cart", {
               dish_id: b.dataset.id,
@@ -160,11 +174,12 @@ async function refresh() {
             });
             state(await api("profile"));
             await refresh();
-            $("messages")
-              .querySelectorAll("button")
-              .forEach((b) => b.remove());
+            disableConfirmation();
+            cartNotice("Cart updated. Review the order when you’re ready.");
           } catch (e) {
-            alert(e.message);
+            cartNotice(e.message, true);
+          } finally {
+            busy = false;
           }
         }),
     );
@@ -192,13 +207,17 @@ async function ask(message, displayMessage = message) {
   busy = true;
   $("send").disabled = true;
   toggleCart(false);
-  $("messages")
-    .querySelectorAll("button")
-    .forEach((b) => b.remove());
+  if (/^(?:add suggestion |add dish to basket )/i.test(message))
+    disableConfirmation();
+  else
+    $("messages")
+      .querySelectorAll("button")
+      .forEach((b) => b.remove());
   bubble(displayMessage, "bubble mine");
   $("prompt").value = "";
   const trace = bubble("Thinking…", "trace"),
     steps = [];
+  cartNotice("");
   let placed = false;
   let answer, summary, options, restaurants, restaurantMenu, restaurantRanking;
   try {
@@ -237,7 +256,7 @@ async function ask(message, displayMessage = message) {
               (d, i) =>
                 '<button data-ask="' +
                 (d.discovery
-                  ? "choose suggestion " + esc(d.dish_id)
+                  ? "add suggestion " + esc(d.dish_id)
                   : ["first", "second", "third"][i]) +
                 '">' +
                 (d.discovery && !d.can_add ? "Explore " : "+ ") +
@@ -311,17 +330,23 @@ async function ask(message, displayMessage = message) {
               : "Non-veg") +
           " · Spice " +
           d.spice +
-          "/5";
+          "/5 · Prep " +
+          d.prep_minutes +
+          " min · ★ " +
+          d.rating;
         const allergens = document.createElement("small");
         allergens.textContent = d.allergens.length
           ? "Listed allergens: " + d.allergens.join(", ")
           : "No listed allergens";
         info.append(heading, details, allergens);
         const button = document.createElement("button");
-        button.dataset.ask = "Add dish " + d.dish_id;
+        button.dataset.ask = "Add dish to basket " + d.dish_id;
         button.dataset.display = "Add " + d.name;
         button.textContent = "+ Add";
-        button.setAttribute("aria-label", "Add " + d.name);
+        button.setAttribute(
+          "aria-label",
+          "Add " + d.name + " for ₹" + d.price + ", " + d.eta + " min",
+        );
         row.append(info, button);
         menu.append(row);
       }
@@ -364,6 +389,235 @@ async function ask(message, displayMessage = message) {
     $("send").disabled = false;
     scrollEnd();
   }
+}
+// A conventional catalogue complements the conversational recommendations.
+// All entries and variants are server-issued; no invented descriptions or prices.
+let browseGeneration = 0;
+function showCatalogueError(message) {
+  const el = $("browse-status");
+  if (el) {
+    el.textContent = message;
+    el.classList.add("problem");
+  }
+}
+async function browseRestaurants() {
+  const generation = ++browseGeneration;
+  dialog(
+    '<h2>Explore restaurants</h2><p class="browse-subtitle">Available in ' +
+      esc(profile.city) +
+      " · filtered by your dietary preferences and saved budget</p>" +
+      '<label>Search restaurants or dishes<input id="browse-query" placeholder="Try dosa, South Indian, or a restaurant name" autocomplete="off"></label>' +
+      '<div class="browse-filters"><label>Cuisine<select id="browse-cuisine"><option value="">All cuisines</option></select></label>' +
+      '<label>Sort by<select id="browse-sort"><option value="rating">Top rated</option><option value="eta">Fastest delivery</option><option value="price">Lowest price</option></select></label></div>' +
+      '<p id="browse-status" role="status">Loading restaurants…</p><div id="browse-list" class="catalogue-results"></div>',
+    "catalogue",
+  );
+  let results;
+  try {
+    results = (await api("tools/search_restaurants", {})).restaurants;
+  } catch (e) {
+    if (generation === browseGeneration) showCatalogueError(e.message);
+    return;
+  }
+  if (generation !== browseGeneration || !$("browse-list")) return;
+  for (const cuisine of [...new Set(results.map((r) => r.cuisine))].sort()) {
+    const opt = document.createElement("option");
+    opt.value = opt.textContent = cuisine;
+    $("browse-cuisine").append(opt);
+  }
+  const cheapest = (r) => Math.min(...r.dishes.map((d) => d.price));
+  const fastest = (r) => Math.min(...r.dishes.map((d) => d.eta));
+  let queryResults = results,
+    queryGeneration = 0,
+    timer;
+  function render() {
+    if (!$("browse-list") || generation !== browseGeneration) return;
+    const cuisine = $("browse-cuisine").value,
+      sort = $("browse-sort").value;
+    const rows = queryResults
+      .filter((r) => !cuisine || r.cuisine === cuisine)
+      .sort((a, b) =>
+        sort === "eta"
+          ? fastest(a) - fastest(b)
+          : sort === "price"
+            ? cheapest(a) - cheapest(b)
+            : b.rating - a.rating,
+      );
+    $("browse-status").classList.remove("problem");
+    $("browse-status").textContent = rows.length
+      ? rows.length + " restaurants"
+      : "No restaurants match. Try another search or cuisine.";
+    $("browse-list").replaceChildren();
+    for (const r of rows) {
+      const card = document.createElement("article");
+      card.className = "restaurant-card";
+      card.innerHTML =
+        "<h3>" +
+        esc(r.name) +
+        "</h3><p>" +
+        esc(r.cuisine) +
+        " · ★ " +
+        r.rating +
+        " · from ₹" +
+        cheapest(r) +
+        " · " +
+        fastest(r) +
+        " min</p><small>" +
+        esc(
+          r.dishes
+            .map((d) => d.name)
+            .slice(0, 3)
+            .join(" · "),
+        ) +
+        "</small>";
+      const btn = document.createElement("button");
+      btn.textContent = "View menu";
+      btn.setAttribute("aria-label", "View menu at " + r.name);
+      btn.onclick = () => browseMenu(r.restaurant_id);
+      card.append(btn);
+      $("browse-list").append(card);
+    }
+  }
+  $("browse-query").oninput = () => {
+    clearTimeout(timer);
+    const q = $("browse-query").value.trim(),
+      seq = ++queryGeneration;
+    if (!q) {
+      queryResults = results;
+      render();
+      return;
+    }
+    $("browse-status").textContent = "Searching…";
+    timer = setTimeout(async () => {
+      try {
+        // Server checks every dish, not just each restaurant's five preview dishes.
+        const found = await api("tools/search_restaurants", {
+          query: q.slice(0, 120),
+        });
+        if (generation === browseGeneration && seq === queryGeneration) {
+          queryResults = found.restaurants;
+          render();
+        }
+      } catch (e) {
+        if (generation === browseGeneration && seq === queryGeneration)
+          showCatalogueError(e.message);
+      }
+    }, 250);
+  };
+  $("browse-cuisine").onchange = $("browse-sort").onchange = render;
+  render();
+}
+async function browseMenu(id) {
+  const generation = ++browseGeneration;
+  dialog(
+    '<button id="browse-back">← All restaurants</button><h2 id="browse-title">Menu</h2><p id="browse-status" role="status">Loading menu…</p><label>Search this menu<input id="menu-query" placeholder="Find a dish"></label><div id="browse-list" class="catalogue-results"></div>',
+    "catalogue",
+  );
+  $("browse-back").onclick = browseRestaurants;
+  let r;
+  try {
+    r = await api("tools/get_menu", { restaurant_id: id });
+  } catch (e) {
+    if (generation === browseGeneration) showCatalogueError(e.message);
+    return;
+  }
+  if (generation !== browseGeneration || !$("menu-query")) return;
+  $("browse-title").textContent = r.name + " · Menu";
+  function render() {
+    const query = $("menu-query").value.trim().toLowerCase();
+    const rows = r.dishes
+      .filter((d) => d.name.toLowerCase().includes(query))
+      .sort(
+        (a, b) =>
+          a.name.localeCompare(b.name) || a.price - b.price || a.eta - b.eta,
+      );
+    $("browse-list").replaceChildren();
+    $("browse-status").textContent = !r.open
+      ? "Restaurant is closed."
+      : rows.length +
+        " dishes · compare listed prices, prep times and allergens";
+    for (const d of rows) {
+      const row = document.createElement("article");
+      row.className = "restaurant-card menu-item";
+      const info = document.createElement("div");
+      const h = document.createElement("h3");
+      h.textContent = d.name;
+      const p = document.createElement("p");
+      p.textContent =
+        "₹" +
+        d.price +
+        " · " +
+        d.eta +
+        " min · " +
+        (d.veg
+          ? d.jain
+            ? "Jain-friendly"
+            : "Veg"
+          : d.egg
+            ? "Egg"
+            : "Non-veg") +
+        " · Spice " +
+        d.spice +
+        "/5";
+      const detail = document.createElement("small");
+      detail.textContent =
+        "Prep " +
+        d.prep_minutes +
+        " min · ★ " +
+        d.rating +
+        " · " +
+        (d.allergens.length
+          ? "Listed allergens: " + d.allergens.join(", ")
+          : "No listed allergens");
+      if (r.dishes.filter((x) => x.name === d.name).length > 1)
+        detail.textContent += " · Item " + d.dish_id;
+      info.append(h, p, detail);
+      const btn = document.createElement("button");
+      btn.textContent = "+ Add";
+      btn.setAttribute(
+        "aria-label",
+        "Add " +
+          d.name +
+          " for ₹" +
+          d.price +
+          ", " +
+          d.eta +
+          " min (" +
+          d.dish_id +
+          ")",
+      );
+      btn.disabled = !r.open;
+      btn.onclick = async () => {
+        if (busy) return;
+        busy = true;
+        btn.disabled = true;
+        try {
+          const updated = await api("tools/add_to_cart", {
+            dish_id: d.dish_id,
+            quantity: 1,
+          });
+          state(await api("profile"));
+          await refresh();
+          disableConfirmation();
+          cartNotice(d.name + " added. Review order when ready.");
+          if (generation === browseGeneration && $("browse-status")) {
+            $("browse-status").classList.remove("problem");
+            $("browse-status").textContent =
+              d.name + " added · cart total ₹" + updated.total;
+          }
+        } catch (e) {
+          if (generation === browseGeneration) showCatalogueError(e.message);
+        } finally {
+          busy = false;
+          btn.disabled = false;
+        }
+      };
+      row.append(info, btn);
+      $("browse-list").append(row);
+    }
+  }
+  $("menu-query").oninput = render;
+  render();
 }
 function settings() {
   const field = (label, key, value, type = "text") =>
@@ -470,12 +724,22 @@ $("history").onclick = async () => {
           await api("tools/cancel_order", { order_id: b.dataset.cancel });
           $("history").click();
         } catch (e) {
-          alert(e.message);
+          const error = document.createElement("p");
+          error.setAttribute("role", "alert");
+          error.className = "cart-notice problem";
+          error.textContent = e.message;
+          b.after(error);
         }
       }),
   );
 };
-$("closeBtn").onclick = () => $("modal").close();
+$("closeBtn").onclick = () => {
+  ++browseGeneration;
+  $("modal").close();
+};
+$("modal").addEventListener("close", () => {
+  ++browseGeneration;
+});
 $("edit").onclick =
   $("account").onclick =
   $("locationBtn").onclick =
@@ -647,6 +911,12 @@ window.addEventListener("pagehide", () => {
   if (recording?.recorder.state === "recording") endRecording(recording, false);
 });
 document.addEventListener("click", (e) => {
+  const browse = e.target.closest("[data-browse]");
+  if (browse && !busy && profile) {
+    toggleCart(false);
+    browseRestaurants();
+    return;
+  }
   const b = e.target.closest("[data-ask]");
   if (b) ask(b.dataset.ask, b.dataset.display || b.dataset.ask);
 });

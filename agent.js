@@ -38,14 +38,14 @@ function constraints(t) {
   const f = {};
   const price =
     t.match(
-      /(?:under|below|within|budget(?: of)?|max|up to|less than|₹|rs\.?|inr)\s*₹?\s*(\d+)(?!\d|\s*min)/,
+      /(?:under|below|within|budget(?: of)?|max|up to|less than|₹|rs\.?|inr)\s*₹?\s*(\d+)(?!\d|\s*[- ]?\s*min)/,
     ) || t.match(/(\d+)\s*(?:rupees|rs|ke andar)/);
   if (price)
     f.max_price = Math.max(
       0,
       +price[1] - Number(/under|below|less than/.test(price[0])),
     );
-  const eta = t.match(/(\d+)\s*min/);
+  const eta = t.match(/(\d+)\s*[- ]?\s*min/);
   if (eta) f.max_eta = +eta[1];
   if (/less spicy|mild|not spicy|milder/.test(t)) f.max_spice = 1;
   else if (/no spice|non.spicy|zero spice/.test(t)) f.max_spice = 0;
@@ -293,11 +293,14 @@ export async function chat(
   // A craving is a recommendation, not an instruction to re-price or edit
   // an existing basket. Keep discovery filters separate from checkout limits.
   // Personal dietary/allergy restrictions still apply to both scopes.
-  const pickDiscovery = t.match(/^choose suggestion ([a-z0-9_-]+)$/);
+  const pickDiscovery = t.match(
+    /^(?:choose suggestion|add suggestion) ([a-z0-9_.-]+)$/,
+  );
   const discoveryOrdinal = t.match(
     /^(?:add |get |order |i want )?(?:the )?(first|second|third|1|2|3)(?: one)?$/,
   )?.[1];
   if (pickDiscovery || (previousDiscovery && discoveryOrdinal)) {
+    if (t.startsWith("add suggestion")) s.discovery = previousDiscovery;
     const dish = pickDiscovery
       ? previousDiscovery?.choices?.find(
           (d) => d.dish_id.toLowerCase() === pickDiscovery[1],
@@ -325,22 +328,72 @@ export async function chat(
     if (!current)
       return "That dish is no longer available within your limits. Nothing was added.";
     const basket = merge(s.filters || {}, p.orderPolicy || {});
+    // Choosing from an empty basket adopts the current search's explicit
+    // constraints only at selection time; browsing alone never changes policy.
+    const selectionLimits = !cart.items.length
+      ? merge(basket, previousDiscovery.filters || {})
+      : basket;
     const total = cart.total + current.price;
     if (
       total > p.budget ||
-      !compatible({ total, items: [...cart.items, current] }, basket)
+      !compatible({ total, items: [...cart.items, current] }, selectionLimits)
     )
       return "Adding that dish would conflict with your existing cart limits. Nothing was added.";
+    const activeLimits = Object.fromEntries(
+      Object.entries(selectionLimits).filter(([k]) =>
+        [
+          "max_price",
+          "max_eta",
+          "min_spice",
+          "max_spice",
+          "min_rating",
+          "diet",
+          "veg",
+          "exclude_allergens",
+        ].includes(k),
+      ),
+    );
+    if (Object.keys(activeLimits).length)
+      p.orderPolicy = await persistPolicy(activeLimits, "basket");
+    s.filters = activeLimits;
     await call("add_to_cart", { dish_id: dish.dish_id, quantity: 1 });
     s.waiting = false;
+    if (t.startsWith("add suggestion")) {
+      s.discovery = previousDiscovery;
+      return (
+        current.name +
+        " added to your cart. Keep browsing or select Review order when you're ready."
+      );
+    }
     return review();
   }
-  const discoveryRefinement =
-    previousDiscovery &&
-    /^(?:(?:can you )?make (?:it|that) (?:more |less )?(?:creamy|fruity|lighter|light|sweet|milder|spicier|cheaper|crunchy|crispy)|(?:more |less |only )?(?:creamy|fruity|lighter|light|sweet|milder|spicier|cheaper|crunchy|crispy)|within |under |below |\d+\s*min)/.test(
+  // Only explicit follow-ups carry the previous search. New independent
+  // cravings remain independent even when a cart has already been started.
+  const readOnly =
+    !/\b(?:add|order|buy|remove|swap|replace|quantity|cart|cancel)\b/.test(t);
+  const alternateRestaurant =
+    /\b(?:different|another|other) restaurants?\b/.test(t);
+  const referenceSearch =
+    /\b(?:similar|same (?:budget|limits?|delivery|price)|keep (?:my |the )?(?:original|previous|same)|original (?:budget|limits?)|other options|more options|something else)\b/.test(
       t,
-    ) &&
-    !/\b(?:add|order|buy|remove|swap|replace|quantity|cart)\b/.test(t);
+    );
+  const discoveryRefinement = Boolean(
+    previousDiscovery &&
+    readOnly &&
+    (alternateRestaurant ||
+      referenceSearch ||
+      /^(?:(?:can you )?make (?:it|that) (?:more |less )?(?:creamy|fruity|lighter|light|sweet|milder|spicier|cheaper|crunchy|crispy)|(?:more |less |only )?(?:creamy|fruity|lighter|light|sweet|milder|spicier|cheaper|crunchy|crispy)|within |under |below |\d+\s*min)/.test(
+        t,
+      ) ||
+      /^(?:i prefer |what about |how about |can you show me |show me )(?:north indian|south indian|chinese|italian|thai|asian|street food|american)\b/.test(
+        t,
+      )),
+  );
+  const namedBrowse =
+    readOnly &&
+    /\b(?:show|find|recommend|suggest|browse|looking for|prefer)\b/.test(t) &&
+    /\b(?:options|dishes|food|meal|cuisine)\b/.test(t) &&
+    !/\b(?:restaurants?|menu)\b/.test(t);
   const inferredMixed = inferMixedCraving(t);
   const genericCraving = inferCraving(
     t,
@@ -362,6 +415,7 @@ export async function chat(
       t,
     ) &&
     (discoveryRefinement ||
+      namedBrowse ||
       inferredMixed ||
       genericCraving ||
       /\b(?:some ?thing|anything|crav(?:e|ing)|quick (?:vegetarian |veg )?meal|fast meal|recommend dishes|suggest (?:dinner|lunch|breakfast|snack|a meal))\b/.test(
@@ -379,11 +433,12 @@ export async function chat(
     // An item-specific price cap cannot be reduced by the cost of the existing cart.
     const remaining = Math.max(0, p.budget - cart.total);
     const itemCap = Math.min(p.budget, f.max_price ?? Infinity);
-    const tasteHint = inferCraving(
-      t,
-      discoveryRefinement ? previousDiscovery.craving : null,
-      false,
-    );
+    const tasteHint =
+      inferCraving(
+        t,
+        discoveryRefinement ? previousDiscovery.craving : null,
+        false,
+      ) || (discoveryRefinement ? previousDiscovery.craving : null);
     const mixed = inferredMixed;
     if (mixed?.clarify) {
       s.discovery = {
@@ -413,7 +468,7 @@ export async function chat(
       : /cheap|lowest price/.test(t)
         ? "price"
         : "rating";
-    const searchWords = keywords(t).filter(
+    const explicitWords = keywords(t).filter(
       (w) =>
         ![
           "dessert",
@@ -424,6 +479,14 @@ export async function chat(
           "fried",
         ].includes(w),
     );
+    const searchWords = explicitWords.length
+      ? explicitWords
+      : discoveryRefinement && previousDiscovery.lookup?.query
+        ? previousDiscovery.lookup.query.split(/\s+/)
+        : [];
+    const excludeRestaurants = alternateRestaurant
+      ? new Set((previousDiscovery?.choices || []).map((d) => d.restaurant_id))
+      : new Set();
     if (
       !mixed &&
       (taste === "any" ||
@@ -449,7 +512,7 @@ export async function chat(
           : {}),
     };
     const rows = (await call("search_restaurants", filter)).restaurants
-      .filter((r) => r.open)
+      .filter((r) => r.open && !excludeRestaurants.has(r.restaurant_id))
       .flatMap((r) =>
         r.dishes.map((d) => ({
           ...d,
@@ -509,7 +572,7 @@ export async function chat(
         p.city +
         " within your budget or dietary limits. Your ₹" +
         cart.total +
-        " cart is unchanged. Try a different craving or a longer delivery time. I will keep your dietary and declared-allergen restrictions."
+        " cart is unchanged. Try a different cuisine or explicitly change the price or delivery limit. I will keep your dietary and declared-allergen restrictions."
       );
     }
     emit({ options: choices });
@@ -566,7 +629,7 @@ export async function chat(
     return answer;
   };
   if (/\bor\b/.test(t)) return wait("Which of those dishes would you prefer?");
-  const add = async (lines, old) => {
+  const add = async (lines, old, reviewNow = true) => {
     if (!lines.length) return noMatch;
     if (
       cart.items.length &&
@@ -593,6 +656,13 @@ export async function chat(
     });
     s.waiting = false;
     s.filters = f;
+    if (!reviewNow) {
+      s.menuOptions = menuOptions;
+      return (
+        lines.map((d) => d.name).join(", ") +
+        " added to your cart. Keep browsing or select Review order when you're ready."
+      );
+    }
     return review();
   };
   const ordinal = t.match(
@@ -676,13 +746,14 @@ export async function chat(
       t.replace(/^(?:select |choose |open |i want )/, ""),
   );
   if (namedSelection) return displayMenu(namedSelection.restaurant_id);
-  const addMenuDish = t.match(/^add dish ([a-z0-9_-]+)$/);
+  const addMenuDish = t.match(/^add dish (?:to basket )?([a-z0-9_.-]+)$/);
   if (addMenuDish) {
+    if (t.startsWith("add dish to basket ")) s.menuOptions = menuOptions;
     const dish = menuOptions?.find(
       (d) => d.dish_id.toLowerCase() === addMenuDish[1],
     );
     return dish
-      ? add([dish])
+      ? add([dish], undefined, !t.startsWith("add dish to basket "))
       : "Please reopen the restaurant menu and select an available dish.";
   }
   if (menuCommand || chooseRestaurant) {
